@@ -1,0 +1,113 @@
+@import "tailwindcss";
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme {
+  --font-display: "Outfit", "Plus Jakarta Sans", system-ui, sans-serif;
+  --font-sans: "Plus Jakarta Sans", system-ui, -apple-system, sans-serif;
+  --font-mono: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;
+
+  --color-obsidian: #09090D;
+  --color-surface: #12121A;
+  --color-surface-elevated: #171722;
+  --color-hairline: #1F1F2E;
+  --color-ink: #F8FAFC;
+  --color-muted: #94A3B8;
+  --color-crimson: #E50914;
+  --color-crimson-hover: #F40612;
+}
+
+@layer base {
+  html {
+    background-color: #09090D;
+    color: #F8FAFC;
+    font-family: var(--font-sans);
+    scroll-behavior: smooth;
+    color-scheme: dark;
+  }
+
+  body {
+    background-color: #09090D;
+    color: #F8FAFC;
+    overflow-x: hidden;
+    min-height: 100vh;
+  }
+
+  h1, h2, h3, h4 {
+    font-family: var(--font-display);
+    text-wrap: balance;
+  }
+
+  /* Optical compensation for light ink on obsidian canvas */
+  p, span, a, button, li {
+    letter-spacing: 0.008em;
+  }
+
+  :focus-visible {
+    outline: 2px solid #E50914;
+    outline-offset: 2px;
+  }
+}
+
+/* Shimmer skeleton animation (GPU-composited transform only) */
+@keyframes kv-shimmer {
+  0% {
+    transform: translateX(-100%);
+  }
+  100% {
+    transform: translateX(100%);
+  }
+}
+
+.kv-skeleton {
+  position: relative;
+  overflow: hidden;
+  background-color: #12121A;
+}
+
+.kv-skeleton::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(
+    90deg,
+    transparent 0%,
+    rgba(248, 250, 252, 0.045) 50%,
+    transparent 100%
+  );
+  animation: kv-shimmer 1.5s cubic-bezier(0.16, 1, 0.3, 1) infinite;
+}
+
+/* Hide scrollbars cleanly on horizontal pill/shorts rails */
+.kv-no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}
+.kv-no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+
+/* Subtle custom scrollbar for desktop */
+::-webkit-scrollbar {
+  width: 8px;
+  height: 8px;
+}
+::-webkit-scrollbar-track {
+  background: #09090D;
+}
+::-webkit-scrollbar-thumb {
+  background: #232333;
+  border-radius: 9999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #333349;
+}
+
+/* Respect reduced motion preferences */
+@media (prefers-reduced-motion: reduce) {
+  .kv-skeleton::after {
+    animation: none;
+  }
+  html {
+    scroll-behavior: auto;
+  }
+}
