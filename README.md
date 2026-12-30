@@ -32,23 +32,25 @@ Runs Express API + Vite frontend on `http://localhost:3000`.
    | `MONGODB_DB_NAME` | `kinovault` |
    | `JWT_SECRET` | Long random secret string |
    | `ADMIN_AUTH_DISABLED` | `false` |
-   | `CORS_ORIGIN` | Your Cloudflare Pages URL(s), e.g. `https://your-site.pages.dev,https://*.pages.dev` |
+   | `CORS_ORIGIN` | Your Cloudflare frontend URL(s), e.g. `https://ygbvc.your-subdomain.workers.dev,https://*.workers.dev,https://*.pages.dev` |
    | `ADMIN_EMAIL` / `ADMIN_PASSWORD` | Optional (or claim via first-run Setup form) |
 3. Copy your deployed Railway HTTPS URL (e.g. `https://kinovault-production.up.railway.app`).
    - Verify `https://<your-railway-url>/api/health` returns `{"status":"ok",...}`.
 
-### 2. Deploy Frontend on Cloudflare Pages
-1. Connect the same GitHub repository to **Cloudflare Pages**.
-   - **Framework preset**: Vite (or None)
-   - **Build command**: `npm run build`
-   - **Build output directory**: `dist`
-   - SPA routing (`public/_redirects`) and cache/security headers (`public/_headers`) are included automatically.
-2. Add this **Cloudflare Pages Environment Variable**:
+### 2. Deploy Frontend on Cloudflare (Workers Static Assets / Pages)
+1. In Cloudflare Dashboard, open **Workers & Pages → + Create application → Import a repository** and select this GitHub repo.
+   - `wrangler.jsonc` is pre-configured for **Workers Static Assets** (`./dist` with native SPA fallback — no custom Worker script needed).
+   - **Build command**: `npm run build` (or `bun run build`)
+   - **Deploy command**: `npx wrangler deploy`
+   - **Root directory**: `/`
+   - Security and cache headers from `public/_headers` are applied automatically.
+   - *(Note: If using a different Worker name in Cloudflare, update `"name"` in `wrangler.jsonc` to match.)*
+2. Add this **Build Variable** (under **Settings → Builds → Build variables**):
    | Variable | Value |
    | --- | --- |
    | `VITE_API_BASE_URL` | Your Railway backend URL (no trailing slash), e.g. `https://kinovault-production.up.railway.app` |
-3. Deploy (and trigger a rebuild if you change `VITE_API_BASE_URL`, since Vite bakes it at build time).
-4. If you attach a custom domain to Cloudflare Pages, add it to Railway's `CORS_ORIGIN` (comma-separated) and redeploy/restart Railway.
+3. Trigger a build/deploy (and rebuild whenever you change `VITE_API_BASE_URL`, since Vite bakes it at build time).
+4. Add your deployed Cloudflare URL (e.g. `https://ygbvc.<subdomain>.workers.dev` or your custom domain) to Railway's `CORS_ORIGIN` (comma-separated) and redeploy Railway.
 
 ### Single-Server Option (Optional)
 ```bash
