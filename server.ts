@@ -2510,6 +2510,7 @@ app.all('/api/*', (_req, res) => {
 
 const PORT = Number(process.env.PORT || 3000);
 const isProd = process.env.NODE_ENV === 'production';
+const isApiOnly = process.env.API_ONLY === 'true';
 
 async function startServer(): Promise<void> {
   await initDatabase();
@@ -2523,7 +2524,7 @@ async function startServer(): Promise<void> {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(process.cwd(), 'dist');
-    if (fs.existsSync(distDir)) {
+    if (!isApiOnly && fs.existsSync(distDir)) {
       app.use(
         '/assets',
         express.static(path.join(distDir, 'assets'), {
@@ -2549,9 +2550,13 @@ async function startServer(): Promise<void> {
       app.get('/', (_req, res) => {
         res.json({
           service: 'KinoVault API',
+          mode: 'api-only',
           status: 'ok',
           health: '/api/health',
         });
+      });
+      app.use((_req, res) => {
+        res.status(404).json({ error: 'Not found. Frontend is hosted separately.' });
       });
     }
   }

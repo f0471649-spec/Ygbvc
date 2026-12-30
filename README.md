@@ -18,15 +18,16 @@ Runs Express API + Vite frontend on `http://localhost:3000`.
 
 ## Production Deployment: Cloudflare Pages (Frontend) + Railway (Backend)
 
-### 1. Deploy Backend on Railway
+### 1. Deploy Backend on Railway (API-Only)
 1. Connect this GitHub repository to a new **Railway** service (`railway.json` is pre-configured).
-   - **Builder**: Railpack (`npm run build`)
+   - **Builder**: Railpack (`node --check server.ts` — skips frontend `vite build` completely)
    - **Start Command**: `npm run start` (`node server.ts`, requires Node `>=22.18.0`)
    - **Healthcheck Path**: `/api/health`
 2. Add these **Railway Environment Variables**:
    | Variable | Value |
    | --- | --- |
    | `NODE_ENV` | `production` |
+   | `API_ONLY` | `true` |
    | `MONGODB_URI` | Your MongoDB Atlas connection string |
    | `MONGODB_DB_NAME` | `kinovault` |
    | `JWT_SECRET` | Long random secret string |
