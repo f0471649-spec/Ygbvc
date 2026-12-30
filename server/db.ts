@@ -4,6 +4,7 @@ import path from 'node:path';
 import { DatabaseSync, type StatementSync } from 'node:sqlite';
 import { hashPassword } from './auth.ts';
 import { extractMutatedTable, MongoMirror } from './mongoMirror.ts';
+import { isJunkCreatorName } from '../shared/logic.ts';
 import type { AdSettings, Category, Channel, CreatorModel, Video, VideoProvider, VideoType } from '../shared/types.ts';
 
 const DB_PATH = path.resolve(process.cwd(), process.env.DATABASE_URL || './data/kinovault.db');
@@ -85,6 +86,51 @@ if (existingCatTable) {
   const catCols = db.prepare('PRAGMA table_info(categories)').all() as Array<{ name: string }>;
   if (!catCols.some((c) => c.name === 'thumbnail_url')) {
     db.exec("ALTER TABLE categories ADD COLUMN thumbnail_url TEXT NOT NULL DEFAULT '';");
+  }
+}
+const existingAdSettingsTable = db
+  .prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'ad_settings'")
+  .get() as { name: string } | undefined;
+if (existingAdSettingsTable) {
+  const adCols = db.prepare('PRAGMA table_info(ad_settings)').all() as Array<{ name: string }>;
+  if (!adCols.some((c) => c.name === 'shorts_vast_enabled')) {
+    db.exec('ALTER TABLE ad_settings ADD COLUMN shorts_vast_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!adCols.some((c) => c.name === 'shorts_vast_every_n')) {
+    db.exec('ALTER TABLE ad_settings ADD COLUMN shorts_vast_every_n INTEGER NOT NULL DEFAULT 4;');
+  }
+  if (!adCols.some((c) => c.name === 'shorts_vast_code')) {
+    db.exec("ALTER TABLE ad_settings ADD COLUMN shorts_vast_code TEXT NOT NULL DEFAULT '';");
+  }
+  if (!adCols.some((c) => c.name === 'preroll_vast_code')) {
+    db.exec("ALTER TABLE ad_settings ADD COLUMN preroll_vast_code TEXT NOT NULL DEFAULT '';");
+  }
+  if (!adCols.some((c) => c.name === 'interstitial_enabled')) {
+    db.exec('ALTER TABLE ad_settings ADD COLUMN interstitial_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!adCols.some((c) => c.name === 'interstitial_skip_seconds')) {
+    db.exec('ALTER TABLE ad_settings ADD COLUMN interstitial_skip_seconds INTEGER NOT NULL DEFAULT 5;');
+  }
+  if (!adCols.some((c) => c.name === 'interstitial_code')) {
+    db.exec("ALTER TABLE ad_settings ADD COLUMN interstitial_code TEXT NOT NULL DEFAULT '';");
+  }
+  if (!adCols.some((c) => c.name === 'inpage_push_enabled')) {
+    db.exec('ALTER TABLE ad_settings ADD COLUMN inpage_push_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!adCols.some((c) => c.name === 'inpage_push_code')) {
+    db.exec("ALTER TABLE ad_settings ADD COLUMN inpage_push_code TEXT NOT NULL DEFAULT '';");
+  }
+  if (!adCols.some((c) => c.name === 'outstream_enabled')) {
+    db.exec('ALTER TABLE ad_settings ADD COLUMN outstream_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!adCols.some((c) => c.name === 'outstream_code')) {
+    db.exec("ALTER TABLE ad_settings ADD COLUMN outstream_code TEXT NOT NULL DEFAULT '';");
+  }
+  if (!adCols.some((c) => c.name === 'ibv_enabled')) {
+    db.exec('ALTER TABLE ad_settings ADD COLUMN ibv_enabled INTEGER NOT NULL DEFAULT 0;');
+  }
+  if (!adCols.some((c) => c.name === 'ibv_code')) {
+    db.exec("ALTER TABLE ad_settings ADD COLUMN ibv_code TEXT NOT NULL DEFAULT '';");
   }
 }
 
@@ -265,11 +311,15 @@ function seedDatabase(): void {
       INSERT INTO ad_settings (
         id, native_enabled, native_every_n, native_ad_code,
         popup_enabled, popup_mode, popup_url_or_code,
-        preroll_enabled, preroll_skip_seconds, preroll_type, preroll_media_url, preroll_click_url,
+        preroll_enabled, preroll_skip_seconds, preroll_type, preroll_media_url, preroll_click_url, preroll_vast_code,
         banner_under_player_enabled, banner_under_player_code,
         banner_footer_enabled, banner_footer_code,
-        block_youtube_shorts, updated_at
-      ) VALUES (1, 1, 3, ?, 1, 'once_per_session', ?, 0, 5, 'banner', ?, ?, 1, ?, 0, ?, 1, ?)
+        block_youtube_shorts, shorts_vast_enabled, shorts_vast_every_n, shorts_vast_code,
+        interstitial_enabled, interstitial_skip_seconds, interstitial_code,
+        inpage_push_enabled, inpage_push_code,
+        outstream_enabled, outstream_code,
+        ibv_enabled, ibv_code, updated_at
+      ) VALUES (1, 1, 3, ?, 1, 'once_per_session', ?, 0, 8, 'banner', ?, ?, '', 1, ?, 0, ?, 1, 0, 4, '', 0, 5, '', 0, '', 0, '', 0, '', ?)
     `).run(
       process.env.ADSTERRA_NATIVE_AD_CODE || '',
       process.env.ADSTERRA_POPUP_URL || '',
@@ -459,19 +509,21 @@ export function hydrateVideos(videos: Video[]): Video[] {
           : [];
     const videoThumb = /^https:\/\//i.test(v.thumbnail_url || '') ? v.thumbnail_url : '';
     const rawChannel = v.channel_id ? chMap.get(v.channel_id) || null : null;
-    const channel = rawChannel
-      ? {
-          ...rawChannel,
-          avatar_url:
-            /^https:\/\//i.test(rawChannel.avatar_url || '')
-              ? rawChannel.avatar_url
-              : videoThumb || rawChannel.avatar_url,
-          ...(videoThumb ? { fallback_thumbnail_url: videoThumb } : {}),
-        }
-      : null;
+    const channel =
+      rawChannel && !isJunkCreatorName(rawChannel.name)
+        ? {
+            ...rawChannel,
+            avatar_url:
+              /^https:\/\//i.test(rawChannel.avatar_url || '')
+                ? rawChannel.avatar_url
+                : videoThumb || rawChannel.avatar_url,
+            ...(videoThumb ? { fallback_thumbnail_url: videoThumb } : {}),
+          }
+        : null;
     const models = v.model_ids
       .map((id) => modMap.get(id))
       .filter((m): m is CreatorModel => Boolean(m))
+      .filter((m) => !isJunkCreatorName(m.name))
       .map((m) => ({
         ...m,
         avatar_url:
@@ -501,10 +553,11 @@ export function getAdSettings(): AdSettings {
     popup_mode: row.popup_mode === 'once_per_video' ? 'once_per_video' : 'once_per_session',
     popup_url_or_code: String(row.popup_url_or_code || process.env.ADSTERRA_POPUP_URL || ''),
     preroll_enabled: Boolean(row.preroll_enabled),
-    preroll_skip_seconds: Math.min(15, Math.max(3, Number(row.preroll_skip_seconds || 5))),
+    preroll_skip_seconds: Math.min(15, Math.max(3, Number(row.preroll_skip_seconds || 8))),
     preroll_type: row.preroll_type === 'video' ? 'video' : 'banner',
     preroll_media_url: String(row.preroll_media_url || process.env.ADSTERRA_PREROLL_MEDIA_URL || ''),
     preroll_click_url: String(row.preroll_click_url || process.env.ADSTERRA_PREROLL_CLICK_URL || ''),
+    preroll_vast_code: String(row.preroll_vast_code || ''),
     banner_under_player_enabled: Boolean(row.banner_under_player_enabled),
     banner_under_player_code: String(
       row.banner_under_player_code || process.env.ADSTERRA_UNDER_PLAYER_BANNER_CODE || ''
@@ -512,6 +565,18 @@ export function getAdSettings(): AdSettings {
     banner_footer_enabled: Boolean(row.banner_footer_enabled),
     banner_footer_code: String(row.banner_footer_code || process.env.ADSTERRA_FOOTER_BANNER_CODE || ''),
     block_youtube_shorts: Boolean(row.block_youtube_shorts),
+    shorts_vast_enabled: Boolean(row.shorts_vast_enabled),
+    shorts_vast_every_n: Math.min(20, Math.max(1, Number(row.shorts_vast_every_n || 4))),
+    shorts_vast_code: String(row.shorts_vast_code || ''),
+    interstitial_enabled: Boolean(row.interstitial_enabled),
+    interstitial_skip_seconds: Math.min(15, Math.max(0, Number(row.interstitial_skip_seconds ?? 5))),
+    interstitial_code: String(row.interstitial_code || ''),
+    inpage_push_enabled: Boolean(row.inpage_push_enabled),
+    inpage_push_code: String(row.inpage_push_code || ''),
+    outstream_enabled: Boolean(row.outstream_enabled),
+    outstream_code: String(row.outstream_code || ''),
+    ibv_enabled: Boolean(row.ibv_enabled),
+    ibv_code: String(row.ibv_code || ''),
     updated_at: String(row.updated_at || new Date().toISOString()),
   };
 }

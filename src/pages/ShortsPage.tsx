@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import {
   ArrowLeft,
@@ -32,10 +32,16 @@ import {
   type ShortsSignal,
 } from '../../shared/shortsAlgo.ts';
 import type { Video } from '../../shared/types.ts';
-import { api, buildApiUrl, isApiStreamUrl } from '../lib/api.ts';
+import { api, buildApiUrl, isApiStreamUrl, resolveMediaUrl } from '../lib/api.ts';
 import { Link, useRouter } from '../lib/router.tsx';
-import { useLikeState } from '../lib/adConfig.tsx';
+import { useAdConfig, useLikeState } from '../lib/adConfig.tsx';
 import { loadShortsTasteProfile, recordShortsInteraction } from '../lib/shortsProfile.ts';
+import { InPagePushSlot } from '../components/InPagePushSlot.tsx';
+import { ShortsVastAdSlide } from '../components/ShortsVastAdSlide.tsx';
+
+type ShortsFeedItem =
+  | { kind: 'short'; short: Video; shortIndex: number; key: string }
+  | { kind: 'vast_ad'; adIndex: number; key: string };
 
 function ShortSlide({
   short,
@@ -46,6 +52,8 @@ function ShortSlide({
   onLikeUpdate,
   onSignal,
   onBeforeNavigateProfile,
+  inpagePushDismissed,
+  onDismissInpagePush,
 }: {
   short: Video;
   active: boolean;
@@ -55,7 +63,11 @@ function ShortSlide({
   onLikeUpdate: (id: string, likes: number) => void;
   onSignal: (short: Video, signal: ShortsSignal, watchSeconds?: number) => void;
   onBeforeNavigateProfile?: () => void;
+  inpagePushDismissed: boolean;
+  onDismissInpagePush: () => void;
 }) {
+  const { navigate } = useRouter();
+  const { adConfig, showInterstitialThen } = useAdConfig();
   const { liked, persistLiked } = useLikeState(short.id);
   const [copied, setCopied] = useState(false);
   const [pausedByUser, setPausedByUser] = useState(false);
@@ -478,7 +490,9 @@ function ShortSlide({
     primaryChannel?.avatar_url,
     primaryChannel?.fallback_thumbnail_url,
     short.thumbnail_url,
-  ].filter((u): u is string => Boolean(u && u.trim()));
+  ]
+    .map((u) => resolveMediaUrl(u))
+    .filter((u): u is string => Boolean(u));
   const activeAvatarSrc = avatarCandidates[avatarStep] || '';
   const hasCreator = Boolean(primaryModel || primaryChannel);
   const showOverlay = uiVisible || pausedByUser;
@@ -487,7 +501,7 @@ function ShortSlide({
     <div className="relative h-full w-full max-w-[480px] mx-auto overflow-hidden sm:rounded-2xl sm:border sm:border-[#242436] bg-black shadow-2xl select-none">
       {!shouldMount ? (
         <img
-          src={short.thumbnail_url}
+          src={resolveMediaUrl(short.thumbnail_url)}
           alt={short.title}
           loading="lazy"
           referrerPolicy="no-referrer"
@@ -665,16 +679,22 @@ function ShortSlide({
             )}
             <div className="flex min-w-0 flex-wrap items-center gap-x-1.5 gap-y-0.5 text-xs leading-tight drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
               {primaryModel && (
-                <Link
-                  to={`/models/${encodeURIComponent(primaryModel.slug)}`}
-                  onClick={() => {
+                <a
+                  href={`/models/${encodeURIComponent(primaryModel.slug)}`}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    videoRef.current?.pause();
                     onSignal(short, 'profile_click', maxTimeRef.current);
                     onBeforeNavigateProfile?.();
+                    const dest = `/models/${encodeURIComponent(primaryModel.slug)}`;
+                    showInterstitialThen(() => navigate(dest));
                   }}
                   className="inline-flex items-center gap-1 font-semibold text-white hover:text-[#E50914] transition-colors truncate max-w-[140px]"
                 >
                   <span className="truncate">{primaryModel.name}</span>
-                </Link>
+                </a>
               )}
               {primaryModel && primaryChannel && (
                 <span className="text-white/75" aria-hidden="true">
@@ -682,17 +702,23 @@ function ShortSlide({
                 </span>
               )}
               {primaryChannel && (
-                <Link
-                  to={`/channels/${encodeURIComponent(primaryChannel.slug)}`}
-                  onClick={() => {
+                <a
+                  href={`/channels/${encodeURIComponent(primaryChannel.slug)}`}
+                  onClick={(e) => {
+                    if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
+                    e.preventDefault();
+                    e.stopPropagation();
+                    videoRef.current?.pause();
                     onSignal(short, 'profile_click', maxTimeRef.current);
                     onBeforeNavigateProfile?.();
+                    const dest = `/channels/${encodeURIComponent(primaryChannel.slug)}`;
+                    showInterstitialThen(() => navigate(dest));
                   }}
                   className="inline-flex items-center gap-1 font-medium text-emerald-300 hover:text-emerald-200 transition-colors truncate max-w-[140px]"
                 >
                   <Tv className="h-3 w-3 shrink-0" />
                   <span className="truncate">{primaryChannel.name}</span>
-                </Link>
+                </a>
               )}
               <ChevronRight className="h-3.5 w-3.5 text-white/80 shrink-0" />
             </div>
@@ -725,7 +751,23 @@ function ShortSlide({
         </div>
       </div>
 
-      {/* Vertical Right Action Rail (Mute, Like, Share only — no duplicate profile avatar) */}
+      {/* Persistent In-Page Push / Social Bar anchored directly above Mute/Unmute & Likes (active slide only) */}
+      {active && (
+        <div
+          onClick={(e) => e.stopPropagation()}
+          className="absolute bottom-[198px] right-2.5 z-20"
+        >
+          <InPagePushSlot
+            enabled={adConfig.inpage_push_enabled}
+            code={adConfig.inpage_push_code}
+            variant="shorts"
+            dismissed={inpagePushDismissed}
+            onDismiss={onDismissInpagePush}
+          />
+        </div>
+      )}
+
+      {/* Vertical Right Action Rail (Mute, Like, Share) */}
       <div
         onClick={(e) => e.stopPropagation()}
         className={`absolute bottom-5 right-2.5 z-20 flex flex-col items-center gap-3.5 transition-opacity duration-300 ${
@@ -885,13 +927,16 @@ function ShortSlide({
 
 export function ShortsPage() {
   const { search, navigate } = useRouter();
+  const { adConfig, showBackInterstitialOnceThen } = useAdConfig();
   const handleGoBack = useCallback(() => {
-    if (window.history.length > 1) {
-      window.history.back();
-    } else {
-      navigate('/');
-    }
-  }, [navigate]);
+    showBackInterstitialOnceThen(() => {
+      if (window.history.length > 1) {
+        window.history.back();
+      } else {
+        navigate('/');
+      }
+    });
+  }, [navigate, showBackInterstitialOnceThen]);
   const params = new URLSearchParams(search);
   const targetId = params.get('id');
   const modelFilter = params.get('model') || '';
@@ -901,6 +946,34 @@ export function ShortsPage() {
   const [activeIndex, setActiveIndex] = useState(0);
   const [muted, setMuted] = useState(true);
   const [loading, setLoading] = useState(true);
+  const [inpagePushDismissed, setInpagePushDismissed] = useState(false);
+
+  const shortsVastActive =
+    adConfig.shorts_vast_enabled && adConfig.shorts_vast_code.trim().length > 0;
+  const shortsVastEveryN = Math.min(20, Math.max(1, Number(adConfig.shorts_vast_every_n || 4)));
+
+  const feedItems = useMemo<ShortsFeedItem[]>(() => {
+    const items: ShortsFeedItem[] = [];
+    let adCount = 0;
+    shorts.forEach((short, i) => {
+      items.push({ kind: 'short', short, shortIndex: i, key: short.id });
+      if (shortsVastActive && (i + 1) % shortsVastEveryN === 0 && i + 1 < shorts.length) {
+        adCount += 1;
+        items.push({ kind: 'vast_ad', adIndex: adCount, key: `vast-ad-${adCount}` });
+      }
+    });
+    return items;
+  }, [shorts, shortsVastActive, shortsVastEveryN]);
+
+  const activeShortIndex = useMemo(() => {
+    const current = feedItems[activeIndex];
+    if (current?.kind === 'short') return current.shortIndex;
+    for (let i = activeIndex - 1; i >= 0; i -= 1) {
+      const prev = feedItems[i];
+      if (prev?.kind === 'short') return prev.shortIndex;
+    }
+    return 0;
+  }, [feedItems, activeIndex]);
 
   const scopeKey = modelFilter
     ? `m_${modelFilter}`
@@ -912,6 +985,7 @@ export function ShortsPage() {
   const slideRefs = useRef<Array<HTMLDivElement | null>>([]);
   const initialScrolledRef = useRef(false);
   const activeIndexRef = useRef(0);
+  const activeShortIndexRef = useRef(0);
   const shortsRef = useRef<Video[]>([]);
   const pendingRestoreIndexRef = useRef<number | null>(null);
   const warmedIdsRef = useRef<Set<string>>(new Set());
@@ -921,6 +995,10 @@ export function ShortsPage() {
   }, [activeIndex]);
 
   useEffect(() => {
+    activeShortIndexRef.current = activeShortIndex;
+  }, [activeShortIndex]);
+
+  useEffect(() => {
     shortsRef.current = shorts;
   }, [shorts]);
 
@@ -928,7 +1006,7 @@ export function ShortsPage() {
   useEffect(() => {
     if (shorts.length === 0) return;
     let cancelled = false;
-    const candidates = [shorts[activeIndex + 1], shorts[activeIndex + 2]].filter(
+    const candidates = [shorts[activeShortIndex + 1], shorts[activeShortIndex + 2]].filter(
       (s): s is Video =>
         Boolean(s) &&
         !warmedIdsRef.current.has(s.id) &&
@@ -969,12 +1047,12 @@ export function ShortsPage() {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [activeIndex, shorts]);
+  }, [activeShortIndex, shorts]);
 
   const saveReturnSnapshot = useCallback(() => {
     try {
       const list = shortsRef.current;
-      const idx = Math.max(0, Math.min(list.length - 1, activeIndexRef.current));
+      const idx = Math.max(0, Math.min(list.length - 1, activeShortIndexRef.current));
       const payload = {
         ids: list.map((s) => s.id),
         activeIndex: idx,
@@ -1089,7 +1167,7 @@ export function ShortsPage() {
           signal === 'profile_click')
       ) {
         setShorts((prev) =>
-          rerankUpcomingShorts(prev, activeIndexRef.current, updatedProfile, {
+          rerankUpcomingShorts(prev, activeShortIndexRef.current, updatedProfile, {
             maxConsecutiveCreator: 2,
           })
         );
@@ -1100,44 +1178,48 @@ export function ShortsPage() {
 
   const scrollToSlide = useCallback(
     (index: number, behavior: ScrollBehavior = 'smooth') => {
-      const clamped = Math.max(0, Math.min(shorts.length - 1, index));
+      const clamped = Math.max(0, Math.min(feedItems.length - 1, index));
       setActiveIndex(clamped);
       const target = slideRefs.current[clamped];
       if (target) {
         target.scrollIntoView({ behavior, block: 'start' });
       }
     },
-    [shorts.length]
+    [feedItems.length]
   );
 
   // Jump immediately to restored slide index (returning from Model/Channel profile) or top of feed
   useEffect(() => {
-    if (loading || shorts.length === 0 || initialScrolledRef.current) return;
+    if (loading || feedItems.length === 0 || initialScrolledRef.current) return;
     initialScrolledRef.current = true;
     const container = feedRef.current;
     if (!container) return;
 
-    const restoreIdx = pendingRestoreIndexRef.current;
+    const restoreShortIdx = pendingRestoreIndexRef.current;
     pendingRestoreIndexRef.current = null;
-    if (restoreIdx !== null && restoreIdx > 0 && restoreIdx < shorts.length) {
-      const targetEl = slideRefs.current[restoreIdx];
+    const targetSlideIdx =
+      restoreShortIdx !== null
+        ? feedItems.findIndex((item) => item.kind === 'short' && item.shortIndex === restoreShortIdx)
+        : -1;
+    if (targetSlideIdx > 0 && targetSlideIdx < feedItems.length) {
+      const targetEl = slideRefs.current[targetSlideIdx];
       const prevBehavior = container.style.scrollBehavior;
       container.style.scrollBehavior = 'auto';
-      container.scrollTop = targetEl ? targetEl.offsetTop : restoreIdx * container.clientHeight;
-      setActiveIndex(restoreIdx);
-      activeIndexRef.current = restoreIdx;
+      container.scrollTop = targetEl ? targetEl.offsetTop : targetSlideIdx * container.clientHeight;
+      setActiveIndex(targetSlideIdx);
+      activeIndexRef.current = targetSlideIdx;
       window.requestAnimationFrame(() => {
         container.style.scrollBehavior = prevBehavior;
       });
     } else {
       container.scrollTop = 0;
     }
-  }, [loading, shorts]);
+  }, [loading, feedItems]);
 
-  // Track which Short is currently snapped in view
+  // Track which slide (Short or VAST Ad) is currently snapped in view
   useEffect(() => {
     const container = feedRef.current;
-    if (!container || shorts.length === 0) return;
+    if (!container || feedItems.length === 0) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
@@ -1165,7 +1247,7 @@ export function ShortsPage() {
     });
 
     return () => observer.disconnect();
-  }, [shorts]);
+  }, [feedItems]);
 
   // Keyboard navigation (ArrowDown/ArrowUp/J/K/M)
   useEffect(() => {
@@ -1254,25 +1336,42 @@ export function ShortsPage() {
         aria-label="Vertical Shorts feed"
         className="h-full w-full max-w-[480px] overflow-y-auto snap-y snap-mandatory scroll-smooth kv-no-scrollbar overscroll-y-contain"
       >
-        {shorts.map((short, idx) => (
+        {feedItems.map((item, idx) => (
           <div
-            key={short.id}
+            key={item.key}
             data-slide-index={idx}
             ref={(el) => {
               slideRefs.current[idx] = el;
             }}
             className="flex h-full w-full snap-start snap-always items-center justify-center sm:py-3"
           >
-            <ShortSlide
-              short={short}
-              active={idx === activeIndex}
-              shouldMount={idx === activeIndex || idx === activeIndex + 1}
-              muted={muted}
-              onToggleMute={() => setMuted((m) => !m)}
-              onLikeUpdate={handleLikeUpdate}
-              onSignal={handleShortSignal}
-              onBeforeNavigateProfile={saveReturnSnapshot}
-            />
+            {item.kind === 'short' ? (
+              <ShortSlide
+                short={item.short}
+                active={idx === activeIndex}
+                shouldMount={
+                  item.shortIndex === activeShortIndex ||
+                  item.shortIndex === activeShortIndex + 1
+                }
+                muted={muted}
+                onToggleMute={() => setMuted((m) => !m)}
+                onLikeUpdate={handleLikeUpdate}
+                onSignal={handleShortSignal}
+                onBeforeNavigateProfile={saveReturnSnapshot}
+                inpagePushDismissed={inpagePushDismissed}
+                onDismissInpagePush={() => setInpagePushDismissed(true)}
+              />
+            ) : (
+              <ShortsVastAdSlide
+                adIndex={item.adIndex}
+                active={idx === activeIndex}
+                shouldMount={idx === activeIndex || idx === activeIndex + 1}
+                muted={muted}
+                onToggleMute={() => setMuted((m) => !m)}
+                onSkipNext={() => scrollToSlide(idx + 1)}
+                fallbackClickUrl={adConfig.preroll_click_url || adConfig.popup_url_or_code}
+              />
+            )}
           </div>
         ))}
       </div>
@@ -1289,12 +1388,12 @@ export function ShortsPage() {
           <ChevronUp className="h-5 w-5" />
         </button>
         <span className="text-center font-mono text-xs text-[#94A3B8] tabular-nums">
-          {activeIndex + 1}/{shorts.length}
+          {activeIndex + 1}/{feedItems.length}
         </span>
         <button
           type="button"
           onClick={() => scrollToSlide(activeIndex + 1)}
-          disabled={activeIndex >= shorts.length - 1}
+          disabled={activeIndex >= feedItems.length - 1}
           aria-label="Next short"
           className="inline-flex h-11 w-11 items-center justify-center rounded-full border border-[#1F1F2E] bg-[#12121A] text-[#F8FAFC] hover:border-[#E50914] disabled:opacity-35 cursor-pointer disabled:cursor-not-allowed transition-colors"
         >

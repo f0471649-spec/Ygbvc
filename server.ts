@@ -50,6 +50,7 @@ import {
   resolveCatalogVideoStream,
   type StoredVideoStreamRow,
 } from './server/streamEngine.ts';
+import { resolveShortsVastPayload, resolveVastPayload } from './server/vast.ts';
 
 const app = express();
 app.disable('x-powered-by');
@@ -102,7 +103,7 @@ app.use('/api', (req, res, next) => {
     res.setHeader('Access-Control-Allow-Origin', originHeader);
     res.setHeader('Vary', 'Origin');
     res.setHeader('Access-Control-Allow-Methods', 'GET, HEAD, POST, PUT, PATCH, DELETE, OPTIONS');
-    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range');
+    res.setHeader('Access-Control-Allow-Headers', 'Content-Type, Authorization, Range, Cache-Control, Pragma');
     res.setHeader('Access-Control-Expose-Headers', 'Content-Range, Content-Length, Accept-Ranges');
     res.setHeader('Access-Control-Max-Age', '86400');
     if (req.method === 'OPTIONS') {
@@ -116,13 +117,13 @@ app.use('/api', (req, res, next) => {
   next();
 });
 
-// Security & HTTPS transport headers (never break local HTTP dev or AI Studio iframe embedding)
+// Security & HTTPS transport headers (never break local HTTP dev, Railway healthcheck, or AI Studio iframe embedding)
 app.use((req, res, next) => {
   const isProdEnv = process.env.NODE_ENV === 'production';
   const fwdProto = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim().toLowerCase();
   const isHttps = req.secure || fwdProto === 'https';
 
-  if (isProdEnv && fwdProto === 'http' && req.headers.host) {
+  if (isProdEnv && fwdProto === 'http' && req.headers.host && req.path !== '/api/health') {
     res.redirect(301, `https://${req.headers.host}${req.originalUrl}`);
     return;
   }
@@ -248,11 +249,24 @@ const adSettingsSchema = z.object({
     .max(2000)
     .default('')
     .refine((u) => u === '' || isValidHttpsUrl(u, false), 'Pre-roll click URL must use https://'),
+  preroll_vast_code: z.string().max(20000).default(''),
   banner_under_player_enabled: z.boolean(),
   banner_under_player_code: z.string().max(10000).default(''),
   banner_footer_enabled: z.boolean(),
   banner_footer_code: z.string().max(10000).default(''),
   block_youtube_shorts: z.boolean(),
+  shorts_vast_enabled: z.boolean().default(false),
+  shorts_vast_every_n: z.coerce.number().int().min(1).max(20).default(4),
+  shorts_vast_code: z.string().max(20000).default(''),
+  interstitial_enabled: z.boolean().default(false),
+  interstitial_skip_seconds: z.coerce.number().int().min(0).max(15).default(5),
+  interstitial_code: z.string().max(20000).default(''),
+  inpage_push_enabled: z.boolean().default(false),
+  inpage_push_code: z.string().max(20000).default(''),
+  outstream_enabled: z.boolean().default(false),
+  outstream_code: z.string().max(20000).default(''),
+  ibv_enabled: z.boolean().default(false),
+  ibv_code: z.string().max(20000).default(''),
 });
 
 // Utility to sort hydrated videos consistently
@@ -1077,6 +1091,114 @@ app.get('/api/search', (req, res) => {
 
 app.get('/api/ads/config', (_req, res) => {
   res.json(getAdSettings());
+});
+
+app.get('/api/ads/shorts-vast', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ads = getAdSettings();
+  if (!ads.shorts_vast_enabled || !ads.shorts_vast_code.trim()) {
+    res.json({ kind: 'empty', reason: 'Shorts VAST ads are disabled.' });
+    return;
+  }
+  try {
+    const resolved = await resolveShortsVastPayload(ads.shorts_vast_code);
+    res.json(resolved);
+  } catch (err) {
+    res.json({
+      kind: 'empty',
+      reason: err instanceof Error ? err.message : 'Unable to load VAST ad.',
+    });
+  }
+});
+
+app.get('/api/ads/preroll-vast', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ads = getAdSettings();
+  if (!ads.preroll_enabled || !ads.preroll_vast_code.trim()) {
+    res.json({ kind: 'empty', reason: 'Pre-roll VAST ads are disabled.' });
+    return;
+  }
+  try {
+    const resolved = await resolveVastPayload(ads.preroll_vast_code, 'landscape');
+    res.json(resolved);
+  } catch (err) {
+    res.json({
+      kind: 'empty',
+      reason: err instanceof Error ? err.message : 'Unable to load pre-roll VAST ad.',
+    });
+  }
+});
+
+app.get('/api/ads/interstitial', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ads = getAdSettings();
+  const raw = ads.interstitial_code.trim();
+  if (!ads.interstitial_enabled || !raw) {
+    res.json({ kind: 'empty', reason: 'Interstitial ads are disabled.' });
+    return;
+  }
+  try {
+    const resolved = await resolveVastPayload(raw, 'landscape');
+    if (resolved.kind === 'empty' && isValidHttpsUrl(raw, false) && !/\s/.test(raw)) {
+      res.json({ kind: 'link', click_url: raw, title: 'Sponsored Partner' });
+      return;
+    }
+    res.json(resolved);
+  } catch {
+    if (isValidHttpsUrl(raw, false) && !/\s/.test(raw)) {
+      res.json({ kind: 'link', click_url: raw, title: 'Sponsored Partner' });
+      return;
+    }
+    res.json({ kind: 'empty', reason: 'Unable to load interstitial ad.' });
+  }
+});
+
+app.get('/api/ads/outstream', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ads = getAdSettings();
+  const raw = ads.outstream_code.trim();
+  if (!ads.outstream_enabled || !raw) {
+    res.json({ kind: 'empty', reason: 'Out-stream video slider ads are disabled.' });
+    return;
+  }
+  try {
+    const resolved = await resolveVastPayload(raw, 'landscape');
+    if (resolved.kind === 'empty' && isValidHttpsUrl(raw, false) && !/\s/.test(raw)) {
+      res.json({ kind: 'link', click_url: raw, title: 'Sponsored Partner' });
+      return;
+    }
+    res.json(resolved);
+  } catch {
+    if (isValidHttpsUrl(raw, false) && !/\s/.test(raw)) {
+      res.json({ kind: 'link', click_url: raw, title: 'Sponsored Partner' });
+      return;
+    }
+    res.json({ kind: 'empty', reason: 'Unable to load out-stream video ad.' });
+  }
+});
+
+app.get('/api/ads/ibv', async (_req, res) => {
+  res.setHeader('Cache-Control', 'no-store');
+  const ads = getAdSettings();
+  const raw = ads.ibv_code.trim();
+  if (!ads.ibv_enabled || !raw) {
+    res.json({ kind: 'empty', reason: 'In-banner video ads are disabled.' });
+    return;
+  }
+  try {
+    const resolved = await resolveVastPayload(raw, 'landscape');
+    if (resolved.kind === 'empty' && isValidHttpsUrl(raw, false) && !/\s/.test(raw)) {
+      res.json({ kind: 'link', click_url: raw, title: 'Sponsored Partner' });
+      return;
+    }
+    res.json(resolved);
+  } catch {
+    if (isValidHttpsUrl(raw, false) && !/\s/.test(raw)) {
+      res.json({ kind: 'link', click_url: raw, title: 'Sponsored Partner' });
+      return;
+    }
+    res.json({ kind: 'empty', reason: 'Unable to load in-banner video ad.' });
+  }
 });
 
 // ---------- Admin Auth Endpoints ----------
@@ -2260,11 +2382,24 @@ app.put('/api/admin/ads/config', requireAdminAuth, (req, res) => {
       preroll_type = ?,
       preroll_media_url = ?,
       preroll_click_url = ?,
+      preroll_vast_code = ?,
       banner_under_player_enabled = ?,
       banner_under_player_code = ?,
       banner_footer_enabled = ?,
       banner_footer_code = ?,
       block_youtube_shorts = ?,
+      shorts_vast_enabled = ?,
+      shorts_vast_every_n = ?,
+      shorts_vast_code = ?,
+      interstitial_enabled = ?,
+      interstitial_skip_seconds = ?,
+      interstitial_code = ?,
+      inpage_push_enabled = ?,
+      inpage_push_code = ?,
+      outstream_enabled = ?,
+      outstream_code = ?,
+      ibv_enabled = ?,
+      ibv_code = ?,
       updated_at = ?
     WHERE id = 1
   `).run(
@@ -2279,11 +2414,24 @@ app.put('/api/admin/ads/config', requireAdminAuth, (req, res) => {
     d.preroll_type,
     d.preroll_media_url,
     d.preroll_click_url,
+    d.preroll_vast_code,
     d.banner_under_player_enabled ? 1 : 0,
     d.banner_under_player_code,
     d.banner_footer_enabled ? 1 : 0,
     d.banner_footer_code,
     d.block_youtube_shorts ? 1 : 0,
+    d.shorts_vast_enabled ? 1 : 0,
+    d.shorts_vast_every_n,
+    d.shorts_vast_code,
+    d.interstitial_enabled ? 1 : 0,
+    d.interstitial_skip_seconds,
+    d.interstitial_code,
+    d.inpage_push_enabled ? 1 : 0,
+    d.inpage_push_code,
+    d.outstream_enabled ? 1 : 0,
+    d.outstream_code,
+    d.ibv_enabled ? 1 : 0,
+    d.ibv_code,
     now
   );
 
@@ -2396,6 +2544,14 @@ async function startServer(): Promise<void> {
       app.get('*', (_req, res) => {
         res.setHeader('Cache-Control', 'no-cache');
         res.sendFile(path.join(distDir, 'index.html'));
+      });
+    } else {
+      app.get('/', (_req, res) => {
+        res.json({
+          service: 'KinoVault API',
+          status: 'ok',
+          health: '/api/health',
+        });
       });
     }
   }

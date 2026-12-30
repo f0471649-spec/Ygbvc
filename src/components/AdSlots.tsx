@@ -1,7 +1,9 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Hls from 'hls.js';
 import { ExternalLink, Volume2, VolumeX } from 'lucide-react';
 import { extractSafeHttpUrlFromCode, isValidHttpsUrl } from '../../shared/logic.ts';
-import type { AdSettings } from '../../shared/types.ts';
+import type { AdSettings, ShortsVastResolved } from '../../shared/types.ts';
+import { api } from '../lib/api.ts';
 
 /**
  * Strictly sandboxed iframe renderer for owner-configured Adsterra HTML/script snippets.
@@ -48,9 +50,11 @@ function SandboxedAdFrame({
 export function InFeedAdCard({
   adIndex,
   code,
+  edgeToEdge = false,
 }: {
   adIndex: number;
   code: string;
+  edgeToEdge?: boolean;
 }) {
   const hasRealCode = code.trim().length > 0;
   const directUrl = extractSafeHttpUrlFromCode(code);
@@ -64,30 +68,24 @@ export function InFeedAdCard({
   return (
     <article
       data-testid="in-feed-ad-card"
-      className="group flex flex-col rounded-xl bg-[#12121A] border border-[#1F1F2E] overflow-hidden"
-      aria-label={`Sponsored content slot ${adIndex}`}
+      className="group flex flex-col rounded-none bg-[#12121A] overflow-hidden"
+      aria-label={`Partner content slot ${adIndex}`}
     >
       <div className={`relative aspect-video w-full overflow-hidden bg-gradient-to-br ${gradient}`}>
         {hasRealCode && !isValidHttpsUrl(code.trim()) ? (
           <SandboxedAdFrame
             code={code}
-            title={`Sponsored native ad ${adIndex}`}
+            title={`Partner content ${adIndex}`}
             className="w-full h-full border-0"
           />
         ) : (
-          <div className="flex h-full w-full flex-col items-center justify-center px-5 text-center gap-1.5">
-            <p className="text-sm font-semibold text-[#F8FAFC]">
-              Native Ad Slot #{adIndex}
-            </p>
-            <p className="text-xs text-[#94A3B8] max-w-[230px] leading-relaxed">
-              Sponsored placement space.
-            </p>
+          <div className="flex h-full w-full flex-col items-center justify-center px-5 text-center gap-2">
             {directUrl && (
               <a
                 href={directUrl}
                 target="_blank"
                 rel="noopener noreferrer nofollow"
-                className="mt-1.5 inline-flex items-center gap-1.5 rounded-md bg-[#E50914] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#F40612] transition-colors"
+                className="inline-flex items-center gap-1.5 rounded-md bg-[#E50914] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#F40612] transition-colors"
               >
                 <span>Learn More</span>
                 <ExternalLink className="h-3 w-3" />
@@ -95,25 +93,14 @@ export function InFeedAdCard({
             )}
           </div>
         )}
-
-        {/* Clear corner Ad indicator */}
-        <span className="pointer-events-none absolute top-2.5 left-2.5 rounded bg-[#09090D]/88 border border-[#1F1F2E] px-2 py-0.5 text-[10px] font-semibold text-[#F8FAFC]">
-          Ad
-        </span>
       </div>
 
-      <div className="flex items-start justify-between gap-3 p-3.5">
+      <div className={`flex items-start justify-between gap-3 py-1.5 sm:py-2.5 ${edgeToEdge ? 'px-1.5 sm:px-0' : 'px-0'}`}>
         <div className="min-w-0">
           <p className="truncate text-[14px] font-semibold text-[#F8FAFC]">
             Partner Spotlight
           </p>
-          <p className="mt-0.5 text-xs text-[#94A3B8]">
-            Adsterra Native Placement
-          </p>
         </div>
-        <span className="shrink-0 rounded-full border border-[#E50914]/35 bg-[#E50914]/12 px-2 py-0.5 text-[10px] font-medium text-[#F8FAFC]">
-          Sponsored
-        </span>
       </div>
     </article>
   );
@@ -137,7 +124,7 @@ export function BannerAdSlot({
   return (
     <div
       data-testid="banner-ad-slot"
-      className={`relative w-full ${heightClass} overflow-hidden rounded-xl border border-[#1F1F2E] bg-[#12121A]`}
+      className={`relative w-full ${heightClass} overflow-hidden rounded-none border-y sm:border border-[#1F1F2E] bg-[#12121A]`}
       aria-label={label}
     >
       {hasRealCode ? (
@@ -145,15 +132,7 @@ export function BannerAdSlot({
       ) : (
         <div className="flex h-full w-full items-center justify-between gap-4 px-5 bg-gradient-to-r from-[#12121A] via-[#171722] to-[#1A1216]">
           <div className="min-w-0 space-y-0.5">
-            <div className="flex items-center gap-2">
-              <span className="rounded bg-[#E50914]/15 border border-[#E50914]/30 px-1.5 py-0.5 text-[10px] font-semibold text-[#F8FAFC]">
-                Ad
-              </span>
-              <span className="truncate text-sm font-medium text-[#F8FAFC]">{label}</span>
-            </div>
-            <p className="truncate text-xs text-[#94A3B8]">
-              Sponsored banner placement.
-            </p>
+            <span className="block truncate text-sm font-medium text-[#F8FAFC]">{label}</span>
           </div>
           {directUrl ? (
             <a
@@ -162,14 +141,10 @@ export function BannerAdSlot({
               rel="noopener noreferrer nofollow"
               className="shrink-0 inline-flex items-center gap-1.5 rounded-lg border border-[#1F1F2E] bg-[#09090D] px-3.5 py-2 text-xs font-medium text-[#F8FAFC] hover:border-[#E50914] transition-colors whitespace-nowrap"
             >
-              <span>Visit Sponsor</span>
+              <span>Visit</span>
               <ExternalLink className="h-3.5 w-3.5" />
             </a>
-          ) : (
-            <span className="shrink-0 rounded-md border border-[#1F1F2E] px-2.5 py-1 text-[11px] text-[#94A3B8] whitespace-nowrap">
-              Placeholder
-            </span>
-          )}
+          ) : null}
         </div>
       )}
     </div>
@@ -187,76 +162,207 @@ export function PrerollAdOverlay({
   config: AdSettings;
   onComplete: () => void;
 }) {
-  const initialDelay = Math.min(15, Math.max(3, config.preroll_skip_seconds || 5));
+  const initialDelay = Math.min(15, Math.max(3, config.preroll_skip_seconds || 8));
+  const hasVastCode = Boolean(config.preroll_vast_code && config.preroll_vast_code.trim().length > 0);
+
   const [secondsLeft, setSecondsLeft] = useState(initialDelay);
   const [muted, setMuted] = useState(true);
+  const [progress, setProgress] = useState(0);
+  const [vastLoading, setVastLoading] = useState(hasVastCode);
+  const [vastResolved, setVastResolved] = useState<ShortsVastResolved | null>(null);
+  const [vastFailed, setVastFailed] = useState(false);
+
   const videoRef = useRef<HTMLVideoElement>(null);
+  const hlsRef = useRef<Hls | null>(null);
+  const impressionSentRef = useRef(false);
+  const onCompleteRef = useRef(onComplete);
+  onCompleteRef.current = onComplete;
 
   useEffect(() => {
     setSecondsLeft(initialDelay);
   }, [initialDelay]);
 
+  // Resolve VAST tag URL / raw XML / direct video / HTML snippet from backend
   useEffect(() => {
-    if (secondsLeft <= 0) return;
+    if (!hasVastCode) {
+      setVastLoading(false);
+      setVastResolved(null);
+      return;
+    }
+    let cancelled = false;
+    setVastLoading(true);
+    setVastFailed(false);
+    api
+      .getPrerollVastAd()
+      .then((res) => {
+        if (cancelled) return;
+        if (res.kind === 'empty') {
+          // Graceful no-fill bypass so the real video starts immediately
+          onCompleteRef.current();
+          return;
+        }
+        setVastResolved(res);
+      })
+      .catch(() => {
+        if (!cancelled) onCompleteRef.current();
+      })
+      .finally(() => {
+        if (!cancelled) setVastLoading(false);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [hasVastCode, config.preroll_vast_code]);
+
+  // Fire VAST impression tracking pixels once loaded
+  useEffect(() => {
+    if (impressionSentRef.current || vastResolved?.kind !== 'video') return;
+    if (!vastResolved.impression_urls?.length) return;
+    impressionSentRef.current = true;
+    for (const url of vastResolved.impression_urls) {
+      if (!isValidHttpsUrl(url, false)) continue;
+      try {
+        const img = new Image();
+        img.referrerPolicy = 'no-referrer';
+        img.src = url;
+      } catch {
+        // Ignore tracking pixel error
+      }
+    }
+  }, [vastResolved]);
+
+  // Countdown starts once creative is ready (never burns skip seconds during VAST fetch)
+  useEffect(() => {
+    if (vastLoading || secondsLeft <= 0) return;
     const timer = window.setInterval(() => {
       setSecondsLeft((prev) => Math.max(0, prev - 1));
     }, 1000);
     return () => window.clearInterval(timer);
-  }, [secondsLeft]);
+  }, [vastLoading, secondsLeft]);
 
-  const canSkip = secondsLeft <= 0;
-  const clickUrl = isValidHttpsUrl(config.preroll_click_url) ? config.preroll_click_url : '';
-  const hasVideoCreative =
-    config.preroll_type === 'video' && isValidHttpsUrl(config.preroll_media_url, true);
+  const useVastVideo =
+    hasVastCode &&
+    vastResolved?.kind === 'video' &&
+    Boolean(vastResolved.media_url && isValidHttpsUrl(vastResolved.media_url, true)) &&
+    !vastFailed;
+  const useVastHtml =
+    hasVastCode && vastResolved?.kind === 'html' && Boolean(vastResolved.html_code);
+  const useLegacyVideo =
+    !hasVastCode &&
+    config.preroll_type === 'video' &&
+    isValidHttpsUrl(config.preroll_media_url, true);
+
+  const activeVideoUrl = useVastVideo ? vastResolved?.media_url || '' : useLegacyVideo ? config.preroll_media_url : '';
+  const activeVideoKind = useVastVideo ? vastResolved?.media_kind || 'mp4' : 'mp4';
+  const hasVideoCreative = Boolean(activeVideoUrl);
+
+  // Mount HLS.js when VAST creative is an .m3u8 playlist
+  useEffect(() => {
+    if (!useVastVideo || activeVideoKind !== 'hls' || !activeVideoUrl) return;
+    const el = videoRef.current;
+    if (!el) return;
+
+    let hls: Hls | null = null;
+    if (Hls.isSupported()) {
+      hls = new Hls({
+        enableWorker: true,
+        lowLatencyMode: false,
+        maxBufferLength: 10,
+      });
+      hlsRef.current = hls;
+      hls.loadSource(activeVideoUrl);
+      hls.attachMedia(el);
+      hls.on(Hls.Events.ERROR, (_e, data) => {
+        if (data.fatal) {
+          setVastFailed(true);
+          onCompleteRef.current();
+        }
+      });
+    } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
+      el.src = activeVideoUrl;
+    } else {
+      setVastFailed(true);
+      onCompleteRef.current();
+    }
+
+    return () => {
+      if (hls) hls.destroy();
+      hlsRef.current = null;
+    };
+  }, [useVastVideo, activeVideoKind, activeVideoUrl]);
+
+  const canSkip = !vastLoading && secondsLeft <= 0;
+  const clickUrl =
+    useVastVideo && vastResolved?.click_url && isValidHttpsUrl(vastResolved.click_url, false)
+      ? vastResolved.click_url
+      : isValidHttpsUrl(config.preroll_click_url, false)
+        ? config.preroll_click_url
+        : '';
 
   return (
     <div
       data-testid="preroll-ad-overlay"
-      className="relative aspect-video w-full overflow-hidden rounded-xl border border-[#1F1F2E] bg-[#0B0B11]"
+      className="relative aspect-video w-full overflow-hidden rounded-none bg-[#0B0B11]"
     >
-      {hasVideoCreative ? (
+      {vastLoading ? (
+        <div className="flex h-full w-full items-center justify-center bg-[#09090D]">
+          <div className="h-8 w-8 animate-spin rounded-full border-2 border-white/20 border-t-[#E50914]" />
+        </div>
+      ) : hasVideoCreative ? (
         <video
-          ref={videoRef}
-          src={config.preroll_media_url}
+          ref={(el) => {
+            videoRef.current = el;
+            el?.setAttribute('referrerpolicy', 'no-referrer');
+          }}
+          src={activeVideoKind === 'mp4' ? activeVideoUrl : undefined}
           autoPlay
           muted={muted}
           playsInline
           onEnded={onComplete}
-          className="h-full w-full object-cover"
+          onError={() => {
+            if (useVastVideo) {
+              setVastFailed(true);
+              onComplete();
+            }
+          }}
+          onTimeUpdate={(e) => {
+            const el = e.currentTarget;
+            if (Number.isFinite(el.duration) && el.duration > 0) {
+              setProgress(Math.min(100, (el.currentTime / el.duration) * 100));
+            }
+          }}
+          className="h-full w-full object-contain bg-black"
+        />
+      ) : useVastHtml && vastResolved?.html_code ? (
+        <SandboxedAdFrame
+          code={vastResolved.html_code}
+          title="Partner Pre-Roll"
+          className="h-full w-full border-0"
         />
       ) : (
         <div className="flex h-full w-full flex-col items-center justify-center px-6 text-center bg-gradient-to-br from-[#11111A] via-[#15121B] to-[#1F1016]">
-          <span className="mb-3 inline-flex items-center rounded-full border border-[#E50914]/40 bg-[#E50914]/15 px-3 py-0.5 text-[11px] font-semibold text-[#F8FAFC]">
-            Sponsored Pre-Roll
-          </span>
           <h3 className="text-lg md:text-2xl font-semibold text-[#F8FAFC] max-w-md">
             Your feature begins in a moment
           </h3>
-          <p className="mt-2 text-xs md:text-sm text-[#94A3B8] max-w-md">
-            Sponsored content will play here shortly.
-          </p>
         </div>
       )}
 
-      {/* Subtle top-left Ad label */}
-      <div className="absolute top-3 left-3 flex items-center gap-2">
-        <span className="rounded bg-[#09090D]/85 border border-[#1F1F2E] px-2 py-0.5 text-[11px] font-semibold text-[#F8FAFC]">
-          Ad
-        </span>
-        {hasVideoCreative && (
+      {/* Mute toggle */}
+      {hasVideoCreative && (
+        <div className="absolute top-3 left-3 z-20 flex items-center gap-2">
           <button
             type="button"
             onClick={() => setMuted((m) => !m)}
-            aria-label={muted ? 'Unmute ad audio' : 'Mute ad audio'}
+            aria-label={muted ? 'Unmute audio' : 'Mute audio'}
             className="inline-flex h-8 w-8 items-center justify-center rounded-full bg-[#09090D]/80 border border-[#1F1F2E] text-[#F8FAFC] hover:bg-[#12121A] cursor-pointer"
           >
             {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
           </button>
-        )}
-      </div>
+        </div>
+      )}
 
-      {/* Bottom control bar: Visit Sponsor CTA + Countdown / Skip Ad button */}
-      <div className="absolute inset-x-0 bottom-0 flex items-center justify-between gap-3 bg-gradient-to-t from-[#09090D]/95 via-[#09090D]/60 to-transparent px-4 py-4">
+      {/* Bottom control bar: Visit CTA + Countdown / Skip button */}
+      <div className="absolute inset-x-0 bottom-0 z-20 flex items-center justify-between gap-3 bg-gradient-to-t from-[#09090D]/95 via-[#09090D]/60 to-transparent px-4 py-4">
         {clickUrl ? (
           <a
             href={clickUrl}
@@ -264,15 +370,18 @@ export function PrerollAdOverlay({
             rel="noopener noreferrer nofollow"
             className="inline-flex items-center gap-1.5 rounded-lg border border-[#F8FAFC]/25 bg-[#12121A]/85 px-4 py-2 text-xs md:text-sm font-medium text-[#F8FAFC] hover:border-[#F8FAFC] transition-colors whitespace-nowrap"
           >
-            <span>Visit Sponsor</span>
+            <span>Visit</span>
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         ) : (
-          <span className="text-xs text-[#94A3B8]">Sponsor Link Ready</span>
+          <span className="text-xs text-[#94A3B8]">
+            {vastResolved?.title || ''}
+          </span>
         )}
 
         <button
           type="button"
+          data-testid="preroll-skip-btn"
           onClick={canSkip ? onComplete : undefined}
           disabled={!canSkip}
           className={`inline-flex items-center gap-2 rounded-lg px-4 py-2 text-xs md:text-sm font-semibold tabular-nums transition-colors whitespace-nowrap ${
@@ -281,9 +390,16 @@ export function PrerollAdOverlay({
               : 'bg-[#12121A]/90 text-[#F8FAFC]/90 border border-[#1F1F2E] cursor-not-allowed'
           }`}
         >
-          {canSkip ? 'Skip Ad' : `Skip Ad in ${secondsLeft}s`}
+          {vastLoading ? 'Loading...' : canSkip ? 'Skip' : `Skip in ${secondsLeft}s`}
         </button>
       </div>
+
+      {/* Slim red progress bar flush at bottom of 16:9 ad frame */}
+      {hasVideoCreative && (
+        <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-1 bg-white/20">
+          <div className="h-full bg-[#E50914]" style={{ width: `${progress}%` }} />
+        </div>
+      )}
     </div>
   );
 }

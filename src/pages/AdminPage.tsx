@@ -3,7 +3,7 @@ import { LogOut, Pencil, Plus, Search, Star, Trash2, X } from 'lucide-react';
 import { formatCount, formatDuration } from '../../shared/logic.ts';
 import type { Category, Channel, CreatorModel, Video } from '../../shared/types.ts';
 import { useAdConfig } from '../lib/adConfig.tsx';
-import { api, setAdminToken } from '../lib/api.ts';
+import { api, resolveMediaUrl, setAdminToken } from '../lib/api.ts';
 import { AdminAuthGate } from './admin/AdminAuthGate.tsx';
 import { AdsSettingsTab } from './admin/AdsSettingsTab.tsx';
 import { ChannelImportTab } from './admin/ChannelImportTab.tsx';
@@ -551,7 +551,7 @@ export function AdminPage() {
                       <td className="px-4 py-3">
                         <div className="flex items-center gap-3 min-w-[220px]">
                           <img
-                            src={v.thumbnail_url}
+                            src={resolveMediaUrl(v.thumbnail_url)}
                             alt=""
                             referrerPolicy="no-referrer"
                             className="h-10 w-16 rounded object-cover border border-[#1F1F2E] shrink-0"
@@ -713,7 +713,7 @@ export function AdminPage() {
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <img
-                    src={mod.avatar_url}
+                    src={resolveMediaUrl(mod.avatar_url)}
                     alt={mod.name}
                     referrerPolicy="no-referrer"
                     className="h-10 w-10 rounded-full object-cover border border-[#1F1F2E] shrink-0"
@@ -780,7 +780,7 @@ export function AdminPage() {
               >
                 <div className="flex items-center gap-3 min-w-0">
                   <img
-                    src={ch.avatar_url}
+                    src={resolveMediaUrl(ch.avatar_url)}
                     alt={ch.name}
                     referrerPolicy="no-referrer"
                     className="h-10 w-10 rounded-full object-cover border border-[#1F1F2E] shrink-0"

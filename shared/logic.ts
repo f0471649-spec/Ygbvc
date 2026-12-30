@@ -585,3 +585,14 @@ export function extractSafeHttpUrlFromCode(raw: string): string | null {
   if (match && isValidHttpsUrl(match[0])) return match[0];
   return null;
 }
+
+/**
+ * Filters out scraped placeholder labels (e.g. "Search results for emma magnolia")
+ * so they never clutter video cards or Watch page creator chips.
+ */
+export function isJunkCreatorName(name: string | null | undefined): boolean {
+  const clean = String(name || '').trim();
+  if (!clean) return true;
+  return /^(?:search\s+(?:results?\s+)?for|results?\s+for)\b/i.test(clean);
+}
+

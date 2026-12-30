@@ -1,7 +1,11 @@
-import { AdConfigProvider } from './lib/adConfig.tsx';
-import { RouterProvider, useRouter } from './lib/router.tsx';
+import { useState } from 'react';
+import { shouldShowOutstreamAd } from '../shared/adPlacement.ts';
+import { AdConfigProvider, useAdConfig } from './lib/adConfig.tsx';
+import { Link, RouterProvider, useRouter } from './lib/router.tsx';
+import { AgeGate, persistAgeVerified, readAgeVerified } from './components/AgeGate.tsx';
 import { Footer } from './components/Footer.tsx';
 import { Navbar } from './components/Navbar.tsx';
+import { OutstreamVideoSlider } from './components/OutstreamVideoSlider.tsx';
 import { AdminPage } from './pages/AdminPage.tsx';
 import { CategoriesPage } from './pages/CategoriesPage.tsx';
 import { ChannelProfilePage } from './pages/ChannelProfilePage.tsx';
@@ -20,6 +24,31 @@ import { WatchPage } from './pages/WatchPage.tsx';
 
 function AppRoutes() {
   const { pathname } = useRouter();
+  const { adConfig } = useAdConfig();
+  const [ageVerified, setAgeVerified] = useState<boolean>(() => readAgeVerified());
+
+  const handleAgeConfirm = () => {
+    persistAgeVerified();
+    setAgeVerified(true);
+  };
+
+  if (!ageVerified) {
+    if (pathname === '/privacy' || pathname === '/terms') {
+      return (
+        <div className="flex min-h-screen flex-col bg-[#09090D] text-[#F8FAFC]">
+          <div className="border-b border-[#1F1F2E] bg-[#12121A] px-4 py-3 text-center text-sm">
+            <Link to="/" className="font-semibold text-[#E50914] hover:underline">
+              &larr; Back to Age Verification
+            </Link>
+          </div>
+          <main className="flex-1">
+            {pathname === '/privacy' ? <PrivacyPolicyPage /> : <TermsPage />}
+          </main>
+        </div>
+      );
+    }
+    return <AgeGate onConfirm={handleAgeConfirm} />;
+  }
 
   const renderPage = () => {
     if (pathname === '/' || pathname === '') return <HomePage />;
@@ -50,12 +79,18 @@ function AppRoutes() {
   };
 
   const isShorts = pathname === '/shorts';
+  const showOutstream = shouldShowOutstreamAd(pathname);
 
   return (
     <div className={`flex min-h-screen flex-col text-[#F8FAFC] ${isShorts ? 'bg-black' : 'bg-[#09090D]'}`}>
       <Navbar />
       <main className="flex-1">{renderPage()}</main>
       {!isShorts && <Footer />}
+      <OutstreamVideoSlider
+        enabled={adConfig.outstream_enabled}
+        code={adConfig.outstream_code}
+        visible={showOutstream}
+      />
     </div>
   );
 }

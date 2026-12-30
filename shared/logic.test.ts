@@ -10,6 +10,7 @@ import {
   injectInFeedAds,
   isDummyMediaUrl,
   isExpiredSignedUrl,
+  isJunkCreatorName,
   isPrivateOrLoopbackHost,
   isValidHttpsUrl,
   isYouTubeUrl,
@@ -297,4 +298,14 @@ test('computeTopTenScore ranks high views, search hits, likes, and fresh hype hi
     baseNow
   );
   assert.ok(highSignal > lowSignal);
+});
+
+test('isJunkCreatorName filters scraped search labels while preserving real names', () => {
+  assert.equal(isJunkCreatorName('Search results for emma magnolia'), true);
+  assert.equal(isJunkCreatorName('search for something'), true);
+  assert.equal(isJunkCreatorName('Results for neon'), true);
+  assert.equal(isJunkCreatorName('   '), true);
+  assert.equal(isJunkCreatorName(''), true);
+  assert.equal(isJunkCreatorName('Emma Magnolia'), false);
+  assert.equal(isJunkCreatorName('Searchlight Studio'), false);
 });

@@ -3,7 +3,7 @@ import { ArrowLeft, Clapperboard, ExternalLink, Eye, Film, Heart, Play } from 'l
 import { formatCount, isValidHttpsUrl } from '../../shared/logic.ts';
 import type { CreatorModel, Video } from '../../shared/types.ts';
 import { useAdConfig } from '../lib/adConfig.tsx';
-import { api } from '../lib/api.ts';
+import { api, resolveMediaUrl } from '../lib/api.ts';
 import { Link, useRouter } from '../lib/router.tsx';
 import { SkeletonGrid } from '../components/SkeletonGrid.tsx';
 import { VideoGridWithAds } from '../components/VideoGridWithAds.tsx';
@@ -36,7 +36,7 @@ function ProfileShortCard({
     >
       {!imgFailed ? (
         <img
-          src={short.thumbnail_url}
+          src={resolveMediaUrl(short.thumbnail_url)}
           alt={short.title}
           loading="lazy"
           decoding="async"
@@ -123,10 +123,11 @@ export function ModelProfilePage({ slug }: { slug: string }) {
   }
 
   const safeSocial = model.social_url && isValidHttpsUrl(model.social_url) ? model.social_url : '';
-  const modelAvatarSrc =
+  const modelAvatarSrc = resolveMediaUrl(
     !avatarFailed && model.avatar_url
       ? model.avatar_url
-      : model.fallback_thumbnail_url || videos.find((v) => v.thumbnail_url)?.thumbnail_url || model.avatar_url;
+      : model.fallback_thumbnail_url || videos.find((v) => v.thumbnail_url)?.thumbnail_url || model.avatar_url
+  );
   const longVideos = videos.filter((v) => v.type !== 'short');
   const shortVideos = videos.filter((v) => v.type === 'short');
   const totalViews = model.total_views || videos.reduce((acc, v) => acc + (v.views || 0), 0);

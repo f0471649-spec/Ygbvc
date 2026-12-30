@@ -27,7 +27,7 @@ import {
   requiresRelayByUrl,
 } from '../../shared/logic.ts';
 import type { Video } from '../../shared/types.ts';
-import { api, buildApiUrl, isApiStreamUrl } from '../lib/api.ts';
+import { api, buildApiUrl, isApiStreamUrl, resolveMediaUrl } from '../lib/api.ts';
 import { useAdConfig } from '../lib/adConfig.tsx';
 import { PrerollAdOverlay } from './AdSlots.tsx';
 
@@ -616,10 +616,10 @@ export function SmartPlayer({
 
   if (stage === 'facade') {
     return (
-      <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-[#1F1F2E] bg-[#12121A]">
+      <div className="relative aspect-video w-full overflow-hidden rounded-none bg-[#12121A]">
         {!imgFailed ? (
           <img
-            src={video.thumbnail_url}
+            src={resolveMediaUrl(video.thumbnail_url)}
             alt={video.title}
             referrerPolicy="no-referrer"
             onError={() => setImgFailed(true)}
@@ -637,7 +637,7 @@ export function SmartPlayer({
           type="button"
           onClick={handleFacadePlay}
           aria-label={`Play ${video.title}`}
-          className="group absolute inset-0 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914] rounded-xl"
+          className="group absolute inset-0 flex items-center justify-center cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914] rounded-none"
         >
           <span className="flex h-16 w-16 md:h-20 md:w-20 items-center justify-center rounded-full bg-[#E50914] text-white shadow-2xl transition-transform duration-200 group-hover:scale-105 group-active:scale-95">
             <Play className="h-7 w-7 md:h-8 md:w-8 fill-current ml-1" />
@@ -655,7 +655,7 @@ export function SmartPlayer({
 
   if (resolving) {
     return (
-      <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-[#1F1F2E] bg-[#0B0B10] px-6 text-center">
+      <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-none bg-[#0B0B10] px-6 text-center">
         <Loader2 className="h-8 w-8 animate-spin text-[#E50914]" />
         <p className="text-sm font-medium text-[#F8FAFC]">{statusLabel}</p>
       </div>
@@ -665,7 +665,7 @@ export function SmartPlayer({
   if (streamError) {
     const canTryOfficial = isValidHttpsUrl(video.original_url);
     return (
-      <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-xl border border-[#1F1F2E] bg-[#09090D] px-6 text-center">
+      <div className="flex aspect-video w-full flex-col items-center justify-center gap-3 rounded-none bg-[#09090D] px-6 text-center">
         <p className="max-w-md text-sm text-[#F8FAFC]">{streamError}</p>
         <div className="flex flex-wrap items-center justify-center gap-2">
           <button
@@ -707,7 +707,7 @@ export function SmartPlayer({
     isValidHttpsUrl(activeMediaSrc) || (mode === 'relay' && isApiStreamUrl(activeMediaSrc));
   if (!isSafeUrl) {
     return (
-      <div className="flex aspect-video w-full items-center justify-center rounded-xl border border-[#1F1F2E] bg-[#12121A] px-6 text-center text-sm text-[#94A3B8]">
+      <div className="flex aspect-video w-full items-center justify-center rounded-none bg-[#12121A] px-6 text-center text-sm text-[#94A3B8]">
         Invalid or unsupported stream URL. Use the official site link below.
       </div>
     );
@@ -725,7 +725,7 @@ export function SmartPlayer({
         onMouseLeave={() => {
           if (isPlaying && !settingsOpen) setControlsVisible(false);
         }}
-        className="group relative aspect-video w-full overflow-hidden rounded-xl border border-[#1F1F2E] bg-black select-none"
+        className="group relative aspect-video w-full overflow-hidden rounded-none bg-black select-none"
       >
         <video
           key={`${mode}-${attemptSeq}`}
@@ -1195,7 +1195,7 @@ export function SmartPlayer({
 
   // Validated https:// third-party iframe embed
   return (
-    <div className="relative aspect-video w-full overflow-hidden rounded-xl border border-[#1F1F2E] bg-black">
+    <div className="relative aspect-video w-full overflow-hidden rounded-none bg-black">
       <iframe
         title={video.title}
         src={activeMediaSrc}

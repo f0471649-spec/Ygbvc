@@ -19,5 +19,8 @@ data/
 
 # Platform & OS artifacts
 .aistudio/
+.playwright-cli/
+.wrangler/
+.railway/
 .DS_Store
 *.log

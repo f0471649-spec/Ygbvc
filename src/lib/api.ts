@@ -9,6 +9,7 @@ import type {
   MetaFetchResult,
   PaginatedDirectoryResponse,
   PaginatedVideosResponse,
+  ShortsVastResolved,
   Video,
   VideoSort,
   VideoType,
@@ -41,6 +42,16 @@ export function buildApiUrl(path: string): string {
   }
   const normalized = path.startsWith('/') ? path : `/${path}`;
   return `${API_BASE}${normalized}`;
+}
+
+export function resolveMediaUrl(path?: string | null): string {
+  if (!path) return '';
+  const trimmed = path.trim();
+  if (!trimmed) return '';
+  if (trimmed.startsWith('/api/')) {
+    return buildApiUrl(trimmed);
+  }
+  return trimmed;
 }
 
 export function isApiStreamUrl(src: string): boolean {
@@ -216,6 +227,26 @@ export const api = {
 
   getAdConfig(): Promise<AdSettings> {
     return request<AdSettings>('/api/ads/config');
+  },
+
+  getShortsVastAd(): Promise<ShortsVastResolved> {
+    return request<ShortsVastResolved>('/api/ads/shorts-vast', { cache: 'no-store' });
+  },
+
+  getPrerollVastAd(): Promise<ShortsVastResolved> {
+    return request<ShortsVastResolved>('/api/ads/preroll-vast', { cache: 'no-store' });
+  },
+
+  getInterstitialAd(): Promise<ShortsVastResolved> {
+    return request<ShortsVastResolved>('/api/ads/interstitial', { cache: 'no-store' });
+  },
+
+  getOutstreamAd(): Promise<ShortsVastResolved> {
+    return request<ShortsVastResolved>('/api/ads/outstream', { cache: 'no-store' });
+  },
+
+  getIbvAd(): Promise<ShortsVastResolved> {
+    return request<ShortsVastResolved>('/api/ads/ibv', { cache: 'no-store' });
   },
 
   submitContact(payload: {

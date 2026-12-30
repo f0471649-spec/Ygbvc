@@ -3,7 +3,7 @@ import { ArrowLeft, Clapperboard, ExternalLink, Eye, Film, Heart, Play } from 'l
 import { formatCount, isValidHttpsUrl } from '../../shared/logic.ts';
 import type { Channel, Video } from '../../shared/types.ts';
 import { useAdConfig } from '../lib/adConfig.tsx';
-import { api } from '../lib/api.ts';
+import { api, resolveMediaUrl } from '../lib/api.ts';
 import { Link, useRouter } from '../lib/router.tsx';
 import { SkeletonGrid } from '../components/SkeletonGrid.tsx';
 import { VideoGridWithAds } from '../components/VideoGridWithAds.tsx';
@@ -36,7 +36,7 @@ function ChannelShortCard({
     >
       {!imgFailed ? (
         <img
-          src={short.thumbnail_url}
+          src={resolveMediaUrl(short.thumbnail_url)}
           alt={short.title}
           loading="lazy"
           decoding="async"
@@ -123,10 +123,11 @@ export function ChannelProfilePage({ slug }: { slug: string }) {
   }
 
   const safeSocial = channel.social_url && isValidHttpsUrl(channel.social_url) ? channel.social_url : '';
-  const channelAvatarSrc =
+  const channelAvatarSrc = resolveMediaUrl(
     !avatarFailed && channel.avatar_url
       ? channel.avatar_url
-      : channel.fallback_thumbnail_url || videos.find((v) => v.thumbnail_url)?.thumbnail_url || channel.avatar_url;
+      : channel.fallback_thumbnail_url || videos.find((v) => v.thumbnail_url)?.thumbnail_url || channel.avatar_url
+  );
   const longVideos = videos.filter((v) => v.type !== 'short');
   const shortVideos = videos.filter((v) => v.type === 'short');
   const totalViews = channel.total_views || videos.reduce((acc, v) => acc + (v.views || 0), 0);

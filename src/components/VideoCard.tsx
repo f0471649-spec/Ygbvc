@@ -1,25 +1,30 @@
 import React, { useState } from 'react';
 import { Film, Play } from 'lucide-react';
-import { formatDuration } from '../../shared/logic.ts';
+import { formatDuration, isJunkCreatorName } from '../../shared/logic.ts';
 import type { Video } from '../../shared/types.ts';
 import { useAdConfig } from '../lib/adConfig.tsx';
+import { resolveMediaUrl } from '../lib/api.ts';
 import { Link, useRouter } from '../lib/router.tsx';
 import { HoverThumbPreview } from './HoverThumbPreview.tsx';
 
 export function VideoCard({
   video,
   compact = false,
+  interstitialOnOpen = false,
+  edgeToEdge = false,
 }: {
   video: Video;
   compact?: boolean;
+  interstitialOnOpen?: boolean;
+  edgeToEdge?: boolean;
 }) {
   const { navigate } = useRouter();
-  const { triggerVideoClickPopunder } = useAdConfig();
+  const { triggerVideoClickPopunder, showInterstitialThen } = useAdConfig();
   const [imgFailed, setImgFailed] = useState(false);
 
   const href = video.type === 'short' ? `/shorts?id=${video.id}` : `/watch/${video.id}`;
-  const channel = video.channel || null;
-  const models = video.models || [];
+  const channel = video.channel && !isJunkCreatorName(video.channel.name) ? video.channel : null;
+  const models = (video.models || []).filter((m) => !isJunkCreatorName(m.name));
   const hasChannel = Boolean(channel?.name);
   const hasModels = models.length > 0;
 
@@ -30,24 +35,28 @@ export function VideoCard({
     e.preventDefault();
     // Fire one-time popunder strictly on video thumbnail/title click without blocking navigation.
     triggerVideoClickPopunder(video.id);
-    navigate(href);
+    if (interstitialOnOpen) {
+      showInterstitialThen(() => navigate(href));
+    } else {
+      navigate(href);
+    }
   };
 
   return (
     <article className="group flex flex-col">
-      {/* Fixed 16:9 aspect ratio container eliminates CLS */}
+      {/* Fixed 16:9 sharp full-bleed aspect ratio container eliminates CLS */}
       <a
         href={href}
         onClick={handleOpen}
-        className="relative block aspect-video w-full overflow-hidden rounded-xl bg-[#12121A] border border-[#1F1F2E]/90 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]"
+        className="relative block aspect-video w-full overflow-hidden rounded-none bg-[#12121A] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]"
       >
         {!imgFailed ? (
           <HoverThumbPreview
             videoId={video.id}
-            thumbnailUrl={video.thumbnail_url}
+            thumbnailUrl={resolveMediaUrl(video.thumbnail_url)}
             alt={video.title}
             onError={() => setImgFailed(true)}
-            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.04]"
+            className="h-full w-full object-cover transition-transform duration-300 ease-out group-hover:scale-[1.03]"
           />
         ) : (
           <div className="flex h-full w-full items-center justify-center bg-gradient-to-br from-[#12121A] to-[#1E1419] text-[#94A3B8]">
@@ -56,7 +65,7 @@ export function VideoCard({
         )}
 
         {/* Subtle dark scrim & hover play affordance (Lite Facade — never mounts heavy iframes in grids) */}
-        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09090D]/65 via-transparent to-transparent opacity-80 transition-opacity duration-200 group-hover:opacity-100" />
+        <div className="pointer-events-none absolute inset-0 bg-gradient-to-t from-[#09090D]/60 via-transparent to-transparent opacity-75 transition-opacity duration-200 group-hover:opacity-100" />
         <div className="pointer-events-none absolute inset-0 flex items-center justify-center opacity-0 transition-opacity duration-200 group-hover:opacity-100">
           <span className="flex h-12 w-12 items-center justify-center rounded-full bg-[#E50914]/92 text-white shadow-lg transition-transform duration-200 group-hover:scale-105">
             <Play className="h-5 w-5 fill-current ml-0.5" />
@@ -64,31 +73,32 @@ export function VideoCard({
         </div>
 
         {video.duration_seconds > 0 && (
-          <span className="absolute bottom-2 right-2 rounded bg-[#09090D]/85 px-1.5 py-0.5 font-mono text-[11px] font-medium text-[#F8FAFC] tabular-nums">
+          <span className="absolute bottom-1.5 right-1.5 rounded-none bg-[#09090D]/88 px-1.5 py-0.5 font-mono text-[11px] font-semibold text-[#F8FAFC] tabular-nums">
             {formatDuration(video.duration_seconds)}
           </span>
         )}
       </a>
 
       {/* Clean title row — below title show ONLY channel (if present) + all models (if present), no avatar */}
-      <div className={compact ? 'pt-2.5' : 'pt-3'}>
+      <div className={`${compact ? 'pt-1.5' : 'pt-2.5'} ${edgeToEdge ? 'px-1.5 sm:px-0' : ''}`}>
         <div className="min-w-0 flex-1">
           <a
             href={href}
             onClick={handleOpen}
-            className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914] rounded"
+            className="block focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]"
           >
             <h3
-              className={`line-clamp-2 font-semibold leading-snug text-[#F8FAFC] transition-colors group-hover:text-white ${
-                compact ? 'text-[14px]' : 'text-[16px]'
+              className={`font-semibold leading-snug text-[#F8FAFC] transition-colors group-hover:text-white ${
+                compact ? 'truncate text-[14px] md:text-[15px]' : 'line-clamp-2 text-[16px]'
               }`}
+              title={compact ? video.title : undefined}
             >
               {video.title}
             </h3>
           </a>
 
           {(hasChannel || hasModels) && (
-            <p className="mt-1 text-xs md:text-[13px] text-[#94A3B8] leading-snug">
+            <p className={`mt-1 text-xs md:text-[13px] text-[#94A3B8] leading-snug ${compact ? 'truncate' : ''}`}>
               {hasChannel && channel && (
                 <Link
                   to={`/channels/${encodeURIComponent(channel.slug)}`}

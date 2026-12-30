@@ -2,8 +2,10 @@ import { useEffect, useState } from 'react';
 import { ArrowLeft, Search, Shuffle, Tag } from 'lucide-react';
 import { formatCount } from '../../shared/logic.ts';
 import type { Category, Video, VideoSort } from '../../shared/types.ts';
-import { api } from '../lib/api.ts';
+import { useAdConfig } from '../lib/adConfig.tsx';
+import { api, resolveMediaUrl } from '../lib/api.ts';
 import { useRouter } from '../lib/router.tsx';
+import { InPagePushSlot } from '../components/InPagePushSlot.tsx';
 import { AlphabetFilterBar, Pagination } from '../components/Pagination.tsx';
 import { SkeletonGrid } from '../components/SkeletonGrid.tsx';
 import { VideoGridWithAds } from '../components/VideoGridWithAds.tsx';
@@ -38,7 +40,7 @@ function TagCard({
       <div className="aspect-[4/3] w-full overflow-hidden rounded-none border border-[#1F1F2E] bg-[#12121A] transition-colors group-hover:border-[#E50914]">
         {hasThumb ? (
           <img
-            src={cat.thumbnail_url}
+            src={resolveMediaUrl(cat.thumbnail_url)}
             alt={cat.name}
             loading="lazy"
             decoding="async"
@@ -68,9 +70,11 @@ function TagCard({
 
 export function CategoriesPage() {
   const { search, navigate } = useRouter();
+  const { adConfig } = useAdConfig();
   const params = new URLSearchParams(search);
   const selectedSlug = params.get('category') || '';
   const urlPage = Math.max(1, parseInt(params.get('page') || '1', 10) || 1);
+  const [pushDismissed, setPushDismissed] = useState(false);
 
   const [query, setQuery] = useState('');
   const [letter, setLetter] = useState('');
@@ -264,6 +268,13 @@ export function CategoriesPage() {
             />
           </>
         )}
+        <InPagePushSlot
+          enabled={adConfig.inpage_push_enabled}
+          code={adConfig.inpage_push_code}
+          variant="category"
+          dismissed={pushDismissed}
+          onDismiss={() => setPushDismissed(true)}
+        />
       </div>
     );
   }
@@ -354,6 +365,13 @@ export function CategoriesPage() {
           />
         </>
       )}
+      <InPagePushSlot
+        enabled={adConfig.inpage_push_enabled}
+        code={adConfig.inpage_push_code}
+        variant="category"
+        dismissed={pushDismissed}
+        onDismiss={() => setPushDismissed(true)}
+      />
     </div>
   );
 }

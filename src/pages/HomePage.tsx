@@ -11,12 +11,14 @@ import {
   Tv,
   Users,
 } from 'lucide-react';
+import { isJunkCreatorName } from '../../shared/logic.ts';
 import { buildSmartShortsFeed } from '../../shared/shortsAlgo.ts';
 import type { Category, Channel, CreatorModel, Video, VideoSort } from '../../shared/types.ts';
 import { useAdConfig } from '../lib/adConfig.tsx';
-import { api } from '../lib/api.ts';
+import { api, resolveMediaUrl } from '../lib/api.ts';
 import { Link, useRouter } from '../lib/router.tsx';
 import { loadShortsTasteProfile } from '../lib/shortsProfile.ts';
+import { InBannerVideoSlot } from '../components/InBannerVideoSlot.tsx';
 import { SkeletonGrid } from '../components/SkeletonGrid.tsx';
 import { VideoGridWithAds } from '../components/VideoGridWithAds.tsx';
 
@@ -29,7 +31,7 @@ const SORT_TABS: Array<{ value: VideoSort; label: string }> = [
 
 export function HomePage() {
   const { navigate } = useRouter();
-  const { triggerVideoClickPopunder } = useAdConfig();
+  const { adConfig, triggerVideoClickPopunder } = useAdConfig();
 
   const [heroVideos, setHeroVideos] = useState<Video[]>([]);
   const [heroIdx, setHeroIdx] = useState(0);
@@ -67,8 +69,8 @@ export function HomePage() {
         if (!active) return;
         setHeroVideos(topRes.items.slice(0, 10));
         setCategories(catRes.items);
-        setModels(modRes.items);
-        setChannels(chRes.items);
+        setModels(modRes.items.filter((m) => !isJunkCreatorName(m.name)));
+        setChannels(chRes.items.filter((c) => !isJunkCreatorName(c.name)));
         const smartShorts = buildSmartShortsFeed(shortRes.items, loadShortsTasteProfile(), {
           explorationRate: 0.28,
           maxConsecutiveCreator: 2,
@@ -166,7 +168,7 @@ export function HomePage() {
         className="pointer-events-none absolute inset-x-0 top-0 h-[440px] bg-[radial-gradient(ellipse_75%_55%_at_50%_-10%,rgba(229,9,20,0.16),transparent_70%)]"
       />
 
-      <div className="relative mx-auto max-w-[1440px] px-4 md:px-8 pt-3 md:pt-5 space-y-6 md:space-y-9">
+      <div className="relative mx-auto max-w-[1440px] px-4 md:px-6 pt-3 md:pt-5 space-y-6 md:space-y-9">
         {/* TOP SHORTS & DISCOVER TAB BAR — prominently placed at the very top of Home */}
         <section
           aria-label="Top navigation tabs"
@@ -230,11 +232,11 @@ export function HomePage() {
           onBlur={() => setHeroPaused(false)}
         >
           {currentHero ? (
-            <div className="group overflow-hidden rounded-xl border border-[#1F1F2E] bg-[#12121A] shadow-2xl">
-              <div className="relative aspect-[16/9] max-h-[440px] w-full overflow-hidden bg-[#09090D]">
+            <div className="group -mx-4 sm:mx-0 overflow-hidden rounded-none border-y sm:border border-[#1F1F2E] bg-[#12121A] shadow-2xl">
+              <div className="relative aspect-[16/9] max-h-[460px] w-full overflow-hidden bg-[#09090D]">
                 <img
                   key={currentHero.id}
-                  src={currentHero.thumbnail_url}
+                  src={resolveMediaUrl(currentHero.thumbnail_url)}
                   alt={currentHero.title}
                   referrerPolicy="no-referrer"
                   onClick={() => openVideo(currentHero)}
@@ -356,21 +358,21 @@ export function HomePage() {
               </Link>
             </div>
 
-            <div className="flex gap-3 md:gap-4 overflow-x-auto kv-no-scrollbar snap-x snap-mandatory pb-2">
+            <div className="-mx-4 sm:mx-0 flex gap-2 md:gap-3 overflow-x-auto kv-no-scrollbar snap-x snap-mandatory pb-2">
               {shorts.map((short) => {
                 const primaryModel = short.models && short.models.length > 0 ? short.models[0] : null;
                 return (
                   <div
                     key={short.id}
-                    className="group shrink-0 w-[38vw] sm:w-[190px] md:w-[215px] snap-start"
+                    className="group shrink-0 w-[44vw] sm:w-[205px] md:w-[225px] snap-start"
                   >
                     <button
                       type="button"
                       onClick={() => openVideo(short)}
-                      className="relative block aspect-[9/16] w-full overflow-hidden rounded-2xl border border-[#1F1F2E] bg-[#12121A] text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]"
+                      className="relative block aspect-[9/16] w-full overflow-hidden rounded-none bg-[#12121A] text-left cursor-pointer focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#E50914]"
                     >
                       <img
-                        src={short.thumbnail_url}
+                        src={resolveMediaUrl(short.thumbnail_url)}
                         alt={short.title}
                         loading="lazy"
                         decoding="async"
@@ -391,7 +393,7 @@ export function HomePage() {
                     {primaryModel && (
                       <Link
                         to={`/models/${encodeURIComponent(primaryModel.slug)}`}
-                        className="mt-2 inline-flex max-w-full items-center text-xs font-medium text-[#94A3B8] hover:text-white transition-colors"
+                        className="mt-1.5 px-2 sm:px-0 inline-flex max-w-full items-center text-xs font-medium text-[#94A3B8] hover:text-white transition-colors"
                       >
                         <span className="truncate">{primaryModel.name}</span>
                       </Link>
@@ -402,6 +404,9 @@ export function HomePage() {
             </div>
           </section>
         )}
+
+        {/* In-Banner Video (IBV) / Fixed Outstream Video Banner between Shorts and Discover Videos */}
+        <InBannerVideoSlot enabled={adConfig.ibv_enabled} code={adConfig.ibv_code} />
 
         {/* Quick Category, Model & Channel Filter Strip */}
         {(categories.length > 0 || models.length > 0 || channels.length > 0) && (
@@ -481,7 +486,7 @@ export function HomePage() {
                 }`}
               >
                 <img
-                  src={mod.avatar_url}
+                  src={resolveMediaUrl(mod.avatar_url)}
                   alt=""
                   referrerPolicy="no-referrer"
                   className="h-5 w-5 rounded-full object-cover"
@@ -590,7 +595,12 @@ export function HomePage() {
             </div>
           ) : (
             <>
-              <VideoGridWithAds videos={videos} />
+              <VideoGridWithAds
+                videos={videos}
+                columnsClass="grid-cols-2"
+                compact
+                edgeToEdge
+              />
               {loadingMore && <SkeletonGrid count={4} />}
               <div ref={sentinelRef} className="h-4" aria-hidden="true" />
             </>

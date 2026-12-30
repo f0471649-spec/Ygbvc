@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
 import Hls from 'hls.js';
-import { buildApiUrl } from '../lib/api.ts';
+import { buildApiUrl, resolveMediaUrl } from '../lib/api.ts';
 import { ENABLE_THUMB_PREVIEW, supportsVideoPreview } from '../lib/thumbPreview.ts';
 
 const HOVER_INTENT_MS = 160;
@@ -327,7 +327,7 @@ export function HoverThumbPreview({
       onTouchCancel={canPreview ? handleTouchEnd : undefined}
     >
       <img
-        src={thumbnailUrl}
+        src={resolveMediaUrl(thumbnailUrl)}
         alt={alt}
         loading="lazy"
         decoding="async"
@@ -618,7 +618,7 @@ export function ShortHoverPreview({
       onTouchCancel={canPreview ? handleTouchEnd : undefined}
     >
       <img
-        src={thumbnailUrl}
+        src={resolveMediaUrl(thumbnailUrl)}
         alt={alt}
         loading="lazy"
         referrerPolicy="no-referrer"

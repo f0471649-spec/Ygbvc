@@ -97,12 +97,37 @@ export interface AdSettings {
   preroll_type: PrerollType;
   preroll_media_url: string;
   preroll_click_url: string;
+  preroll_vast_code: string;
   banner_under_player_enabled: boolean;
   banner_under_player_code: string;
   banner_footer_enabled: boolean;
   banner_footer_code: string;
   block_youtube_shorts: boolean;
+  shorts_vast_enabled: boolean;
+  shorts_vast_every_n: number;
+  shorts_vast_code: string;
+  interstitial_enabled: boolean;
+  interstitial_skip_seconds: number;
+  interstitial_code: string;
+  inpage_push_enabled: boolean;
+  inpage_push_code: string;
+  outstream_enabled: boolean;
+  outstream_code: string;
+  ibv_enabled: boolean;
+  ibv_code: string;
   updated_at: string;
+}
+
+export interface ShortsVastResolved {
+  kind: 'video' | 'html' | 'link' | 'empty';
+  media_url?: string;
+  media_kind?: 'mp4' | 'hls';
+  click_url?: string;
+  title?: string;
+  duration_seconds?: number;
+  impression_urls?: string[];
+  html_code?: string;
+  reason?: string;
 }
 
 export interface MetaFetchResult {

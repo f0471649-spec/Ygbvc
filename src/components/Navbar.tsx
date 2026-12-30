@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { formatCount, formatDuration } from '../../shared/logic.ts';
 import type { Category, Channel, CreatorModel, Video } from '../../shared/types.ts';
-import { api } from '../lib/api.ts';
+import { api, resolveMediaUrl } from '../lib/api.ts';
 import { Link, useRouter } from '../lib/router.tsx';
 
 const NAV_ITEMS = [
@@ -361,7 +361,7 @@ export function Navbar() {
                             className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-[#1F1F2E]/60 transition-colors cursor-pointer"
                           >
                             <img
-                              src={mod.avatar_url}
+                              src={resolveMediaUrl(mod.avatar_url)}
                               alt={mod.name}
                               referrerPolicy="no-referrer"
                               className="h-8 w-8 rounded-full object-cover border border-[#1F1F2E]"
@@ -388,7 +388,7 @@ export function Navbar() {
                             className="flex w-full items-center gap-3 rounded-lg px-2 py-2 text-left hover:bg-[#1F1F2E]/60 transition-colors cursor-pointer"
                           >
                             <img
-                              src={ch.avatar_url}
+                              src={resolveMediaUrl(ch.avatar_url)}
                               alt={ch.name}
                               referrerPolicy="no-referrer"
                               className="h-8 w-8 rounded-full object-cover border border-[#1F1F2E]"
@@ -424,7 +424,7 @@ export function Navbar() {
                             >
                               <div className="relative h-12 w-20 shrink-0 overflow-hidden rounded bg-[#09090D]">
                                 <img
-                                  src={v.thumbnail_url}
+                                  src={resolveMediaUrl(v.thumbnail_url)}
                                   alt={v.title}
                                   referrerPolicy="no-referrer"
                                   className="h-full w-full object-cover"
