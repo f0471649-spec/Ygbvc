@@ -167,7 +167,7 @@ export function parseVastXmlDocument(
 }
 
 export function looksLikeVastXml(raw: string): boolean {
-  return /<VAST(?:\s|>)/i.test(raw) || /<Ad(?:\s|>)/i.test(raw) || /<MediaFile(?:\s|>)/i.test(raw);
+  return /<VAST(?:\s|\/?>)/i.test(raw) || /<Ad(?:\s|>)/i.test(raw) || /<MediaFile(?:\s|>)/i.test(raw);
 }
 
 export function looksLikeDirectVideoUrl(raw: string): 'mp4' | 'hls' | null {

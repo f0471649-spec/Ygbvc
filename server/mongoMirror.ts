@@ -203,12 +203,17 @@ export class MongoMirror {
       serverSelectionTimeoutMS: 12000,
       maxPoolSize: 10,
     });
-    await client.connect();
-    const mongoDb = client.db(this.dbName);
-    await mongoDb.command({ ping: 1 });
-
-    this.client = client;
-    this.mongoDb = mongoDb;
+    try {
+      await client.connect();
+      const mongoDb = client.db(this.dbName);
+      await mongoDb.command({ ping: 1 });
+      this.client = client;
+      this.mongoDb = mongoDb;
+    } catch (err) {
+      await client.close().catch(() => {});
+      throw err;
+    }
+    const mongoDb = this.mongoDb;
     this.memDb = memDb;
     this.connected = true;
 

@@ -4,6 +4,7 @@ import { ExternalLink, Volume2, VolumeX } from 'lucide-react';
 import { extractSafeHttpUrlFromCode, isValidHttpsUrl } from '../../shared/logic.ts';
 import type { AdSettings, ShortsVastResolved } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
+import { resolveClientVastTag } from '../lib/clientVast.ts';
 
 /**
  * Strictly sandboxed iframe renderer for owner-configured Adsterra HTML/script snippets.
@@ -182,7 +183,8 @@ export function PrerollAdOverlay({
     setSecondsLeft(initialDelay);
   }, [initialDelay]);
 
-  // Resolve VAST tag URL / raw XML / direct video / HTML snippet from backend
+  // Resolve VAST tag directly from the viewer's browser first (so ad networks see real IP/UA/Referer),
+  // then fall back to the backend endpoint if CORS blocks it or fill is empty.
   useEffect(() => {
     if (!hasVastCode) {
       setVastLoading(false);
@@ -190,27 +192,49 @@ export function PrerollAdOverlay({
       return;
     }
     let cancelled = false;
+    let settled = false;
     setVastLoading(true);
     setVastFailed(false);
-    api
-      .getPrerollVastAd()
-      .then((res) => {
-        if (cancelled) return;
-        if (res.kind === 'empty') {
-          // Graceful no-fill bypass so the real video starts immediately
-          onCompleteRef.current();
+
+    const finishEmpty = () => {
+      if (cancelled || settled) return;
+      settled = true;
+      setVastLoading(false);
+      onCompleteRef.current();
+    };
+
+    const finishResolved = (res: ShortsVastResolved) => {
+      if (cancelled || settled) return;
+      settled = true;
+      setVastResolved(res);
+      setVastLoading(false);
+    };
+
+    const safetyTimer = window.setTimeout(finishEmpty, 6500);
+
+    void (async () => {
+      try {
+        const clientResolved = await resolveClientVastTag(config.preroll_vast_code, 'landscape');
+        if (clientResolved && clientResolved.kind === 'video') {
+          finishResolved(clientResolved);
           return;
         }
-        setVastResolved(res);
-      })
-      .catch(() => {
-        if (!cancelled) onCompleteRef.current();
-      })
-      .finally(() => {
-        if (!cancelled) setVastLoading(false);
-      });
+        const serverResolved = await api.getPrerollVastAd();
+        if (serverResolved.kind === 'empty') {
+          finishEmpty();
+          return;
+        }
+        finishResolved(serverResolved);
+      } catch {
+        finishEmpty();
+      } finally {
+        window.clearTimeout(safetyTimer);
+      }
+    })();
+
     return () => {
       cancelled = true;
+      window.clearTimeout(safetyTimer);
     };
   }, [hasVastCode, config.preroll_vast_code]);
 

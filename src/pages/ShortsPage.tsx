@@ -43,6 +43,10 @@ type ShortsFeedItem =
   | { kind: 'short'; short: Video; shortIndex: number; key: string }
   | { kind: 'vast_ad'; adIndex: number; key: string };
 
+function isUnresolvedFikfapUrl(url?: string | null): boolean {
+  return /https?:\/\/(?:www\.)?fikfap\.com\/(?:embed|post)\//i.test(url || '');
+}
+
 function ShortSlide({
   short,
   active,
@@ -102,6 +106,9 @@ function ShortSlide({
   const likeBurstTimerRef = useRef<number | null>(null);
   const tapTimerRef = useRef<number | null>(null);
   const lastTapMsRef = useRef<number>(0);
+  const activatedAtRef = useRef<number>(0);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const touchMovedRef = useRef<boolean>(false);
   const uiHideTimerRef = useRef<number | null>(null);
   const scrubbingRef = useRef(false);
   const watchStartMsRef = useRef<number | null>(null);
@@ -110,6 +117,22 @@ function ShortSlide({
   const replaySentRef = useRef<boolean>(false);
   const lastTimeRef = useRef<number>(0);
   const impressionSentRef = useRef<boolean>(false);
+
+  const attemptAutoPlay = useCallback((el: HTMLVideoElement | null) => {
+    if (!el || !activeRef.current || pausedByUserRef.current) return;
+    const playPromise = el.play();
+    if (playPromise && typeof playPromise.catch === 'function') {
+      playPromise.catch((err: unknown) => {
+        if (!activeRef.current || pausedByUserRef.current) return;
+        const name = (err as { name?: string } | null)?.name;
+        // If unmuted autoplay is blocked on slide transition, fall back to muted autoplay so the Short never stalls paused.
+        if (name === 'NotAllowedError' && !el.muted) {
+          el.muted = true;
+          void el.play().catch(() => {});
+        }
+      });
+    }
+  }, []);
 
   const clearUiTimer = useCallback(() => {
     if (uiHideTimerRef.current) {
@@ -160,6 +183,11 @@ function ShortSlide({
     setResolveAttempted(false);
     setResolvingStream(false);
     setPausedByUser(false);
+    setFlashIcon(null);
+    if (flashTimerRef.current) {
+      window.clearTimeout(flashTimerRef.current);
+      flashTimerRef.current = null;
+    }
     setProgress(0);
     setCurrentTime(0);
     setDuration(short.duration_seconds || 0);
@@ -177,6 +205,37 @@ function ShortSlide({
     impressionSentRef.current = false;
   }, [short.id, short.playable_url, short.duration_seconds]);
 
+  // Stamp slide activation time and clear transient pause/flash state on every slide switch
+  useEffect(() => {
+    if (active) {
+      activatedAtRef.current = Date.now();
+      touchMovedRef.current = false;
+      setPausedByUser(false);
+      setFlashIcon(null);
+      if (flashTimerRef.current) {
+        window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+      if (tapTimerRef.current) {
+        window.clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      lastTapMsRef.current = 0;
+    } else {
+      setPausedByUser(false);
+      setFlashIcon(null);
+      if (flashTimerRef.current) {
+        window.clearTimeout(flashTimerRef.current);
+        flashTimerRef.current = null;
+      }
+      if (tapTimerRef.current) {
+        window.clearTimeout(tapTimerRef.current);
+        tapTimerRef.current = null;
+      }
+      lastTapMsRef.current = 0;
+    }
+  }, [active]);
+
   useEffect(() => {
     if (!active) {
       // Emit leave signal (fast skip vs partial watch) before clearing state
@@ -193,6 +252,7 @@ function ShortSlide({
         watchStartMsRef.current = null;
       }
       setPausedByUser(false);
+      setFlashIcon(null);
       setTitleExpanded(false);
       setIsScrubbing(false);
       setScrubTime(null);
@@ -227,9 +287,10 @@ function ShortSlide({
     return clearUiTimer;
   }, [active, pausedByUser, titleExpanded, isScrubbing, uiVisible, scheduleUiHide, clearUiTimer, onSignal, short]);
 
-  // Auto-resolve only raw HTML page URLs or dummy assets (expired signed HLS/MP4 URLs auto-refresh directly inside /stream in one round-trip)
+  // Auto-resolve raw HTML/embed page URLs (including fikfap /embed/) or dummy assets into direct HLS/MP4
   const needsClientResolve =
     isDummyMediaUrl(short.playable_url) ||
+    isUnresolvedFikfapUrl(short.playable_url) ||
     (!inferDirectStreamKind(short.playable_url) &&
       (short.playable_url === short.original_url ||
         short.provider === 'hls' ||
@@ -314,9 +375,7 @@ function ShortSlide({
       hls.loadSource(activeSrc);
       hls.attachMedia(el);
       hls.on(Hls.Events.MANIFEST_PARSED, () => {
-        if (activeRef.current && !pausedByUserRef.current) {
-          void el.play().catch(() => {});
-        }
+        attemptAutoPlay(el);
       });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (!data.fatal) return;
@@ -348,6 +407,7 @@ function ShortSlide({
     activeSrc,
     relayAttempted,
     switchToRelay,
+    attemptAutoPlay,
   ]);
 
   // Smoothly expand buffer when a preloaded next Short becomes active (no HLS reload)
@@ -371,7 +431,7 @@ function ShortSlide({
     const el = videoRef.current;
     if (!el) return;
     if (active && !pausedByUser) {
-      void el.play().catch(() => {});
+      attemptAutoPlay(el);
       const key = `kv_viewed_${short.id}`;
       try {
         if (window.sessionStorage.getItem(key) !== '1') {
@@ -384,7 +444,7 @@ function ShortSlide({
     } else {
       el.pause();
     }
-  }, [active, pausedByUser, short.id, activeSrc]);
+  }, [active, pausedByUser, short.id, activeSrc, attemptAutoPlay]);
 
   const handleTogglePlay = () => {
     const el = videoRef.current;
@@ -428,6 +488,11 @@ function ShortSlide({
   };
 
   const handleTapScreen = () => {
+    // Ignore stray clicks generated during mobile swipe scrolling or immediately after snapping to a slide
+    if (!activeRef.current || touchMovedRef.current || Date.now() - activatedAtRef.current < 350) {
+      touchMovedRef.current = false;
+      return;
+    }
     const now = Date.now();
     if (now - lastTapMsRef.current < 260) {
       if (tapTimerRef.current) {
@@ -443,6 +508,7 @@ function ShortSlide({
     tapTimerRef.current = window.setTimeout(() => {
       tapTimerRef.current = null;
       lastTapMsRef.current = 0;
+      if (!activeRef.current || touchMovedRef.current) return;
       handleTogglePlay();
     }, 240);
   };
@@ -517,11 +583,20 @@ function ShortSlide({
             }}
             src={effectiveKind === 'mp4' ? activeSrc : undefined}
             poster={short.thumbnail_url}
+            autoPlay={active && !pausedByUser}
             loop
             muted={muted}
             playsInline
             preload={active ? 'auto' : 'metadata'}
             onError={switchToRelay}
+            onLoadedData={(e) => {
+              attemptAutoPlay(e.currentTarget);
+            }}
+            onCanPlay={(e) => {
+              if (e.currentTarget.paused) {
+                attemptAutoPlay(e.currentTarget);
+              }
+            }}
             onLoadedMetadata={(e) => {
               const el = e.currentTarget;
               if (Number.isFinite(el.duration) && el.duration > 0) setDuration(el.duration);
@@ -563,6 +638,26 @@ function ShortSlide({
           {/* Single tap = Pause/Play, Double tap = Like */}
           <div
             onClick={handleTapScreen}
+            onTouchStart={(e) => {
+              const t = e.touches[0];
+              if (t) {
+                touchStartPosRef.current = { x: t.clientX, y: t.clientY };
+                touchMovedRef.current = false;
+              }
+            }}
+            onTouchMove={(e) => {
+              const start = touchStartPosRef.current;
+              const t = e.touches[0];
+              if (start && t) {
+                if (Math.abs(t.clientY - start.y) > 8 || Math.abs(t.clientX - start.x) > 8) {
+                  touchMovedRef.current = true;
+                  if (tapTimerRef.current) {
+                    window.clearTimeout(tapTimerRef.current);
+                    tapTimerRef.current = null;
+                  }
+                }
+              }
+            }}
             role="button"
             tabIndex={0}
             aria-label={pausedByUser ? 'Play short' : 'Pause short'}
@@ -582,10 +677,10 @@ function ShortSlide({
             </div>
           )}
 
-          {/* Center Play/Pause Button (visible when paused or briefly flashing) */}
+          {/* Center Play/Pause Button (visible only on active slide when paused or briefly flashing) */}
           <div
             className={`pointer-events-none absolute inset-0 z-10 flex items-center justify-center transition-opacity duration-200 ${
-              pausedByUser || flashIcon ? 'opacity-100' : 'opacity-0'
+              active && (pausedByUser || flashIcon) ? 'opacity-100' : 'opacity-0'
             }`}
           >
             <button
@@ -596,7 +691,7 @@ function ShortSlide({
               }}
               aria-label={pausedByUser ? 'Resume short' : 'Pause short'}
               className={`flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-[#09090D]/70 text-white backdrop-blur-md shadow-xl transition-all hover:bg-[#E50914] cursor-pointer ${
-                pausedByUser || flashIcon ? 'pointer-events-auto' : 'pointer-events-none'
+                active && (pausedByUser || flashIcon) ? 'pointer-events-auto' : 'pointer-events-none'
               }`}
             >
               {pausedByUser || flashIcon === 'pause' ? (
@@ -607,19 +702,17 @@ function ShortSlide({
             </button>
           </div>
         </>
-      ) : resolvingStream || (streamUrl === short.original_url && /fikfap\.com/i.test(streamUrl)) ? (
+      ) : resolvingStream || (isUnresolvedFikfapUrl(streamUrl) && !resolveAttempted) ? (
         <div className="relative h-full w-full bg-black">
           <img
-            src={short.thumbnail_url}
+            src={resolveMediaUrl(short.thumbnail_url)}
             alt={short.title}
             referrerPolicy="no-referrer"
             className="h-full w-full object-contain bg-black"
           />
-          {resolvingStream && (
-            <div className="absolute inset-0 flex items-center justify-center bg-[#09090D]/30">
-              <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/25 border-t-[#E50914]" />
-            </div>
-          )}
+          <div className="absolute inset-0 flex items-center justify-center bg-[#09090D]/30">
+            <div className="h-9 w-9 animate-spin rounded-full border-2 border-white/25 border-t-[#E50914]" />
+          </div>
         </div>
       ) : isValidHttpsUrl(streamUrl) ? (
         <iframe
@@ -1010,7 +1103,9 @@ export function ShortsPage() {
       (s): s is Video =>
         Boolean(s) &&
         !warmedIdsRef.current.has(s.id) &&
-        (isExpiredSignedUrl(s.playable_url) || isDummyMediaUrl(s.playable_url))
+        (isExpiredSignedUrl(s.playable_url) ||
+          isDummyMediaUrl(s.playable_url) ||
+          isUnresolvedFikfapUrl(s.playable_url))
     );
     if (candidates.length === 0) return;
 

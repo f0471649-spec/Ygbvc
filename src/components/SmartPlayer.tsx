@@ -225,17 +225,32 @@ export function SmartPlayer({
     return () => document.removeEventListener('fullscreenchange', onFsChange);
   }, []);
 
+  const attemptAutoPlay = useCallback((el: HTMLVideoElement | null) => {
+    if (!el) return;
+    const p = el.play();
+    if (p && typeof p.catch === 'function') {
+      p.catch((err: unknown) => {
+        const name = (err as { name?: string } | null)?.name;
+        if (name === 'NotAllowedError' && !el.muted) {
+          el.muted = true;
+          setMuted(true);
+          void el.play().catch(() => {});
+        }
+      });
+    }
+  }, []);
+
   const togglePlay = useCallback(() => {
     const el = videoElRef.current;
     if (!el) return;
     if (el.paused) {
-      void el.play().catch(() => {});
+      attemptAutoPlay(el);
       flashAction('play');
     } else {
       el.pause();
       flashAction('pause');
     }
-  }, [flashAction]);
+  }, [attemptAutoPlay, flashAction]);
 
   const seekBy = useCallback(
     (delta: number) => {
@@ -540,7 +555,7 @@ export function SmartPlayer({
         });
         setHlsLevels(Array.from(deduped.values()).sort((a, b) => a.height - b.height));
         el.playbackRate = playbackRate;
-        void el.play().catch(() => {});
+        attemptAutoPlay(el);
       });
       hls.on(Hls.Events.ERROR, (_event, data) => {
         if (cancelled || !data.fatal) return;
@@ -556,7 +571,7 @@ export function SmartPlayer({
       });
     } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
       el.src = src;
-      void el.play().catch(() => {});
+      attemptAutoPlay(el);
     } else {
       void triggerAutoFallback();
     }
@@ -566,7 +581,7 @@ export function SmartPlayer({
       if (hls) hls.destroy();
       hlsRef.current = null;
     };
-  }, [stage, resolving, streamError, effectiveKind, activeMediaSrc, mode, attemptSeq, triggerAutoFallback]);
+  }, [stage, resolving, streamError, effectiveKind, activeMediaSrc, mode, attemptSeq, triggerAutoFallback, attemptAutoPlay]);
 
   const handleFacadePlay = () => {
     onStartPlayback?.();
@@ -744,7 +759,12 @@ export function SmartPlayer({
           onPlay={() => setIsPlaying(true)}
           onPause={() => setIsPlaying(false)}
           onWaiting={() => setIsBuffering(true)}
-          onCanPlay={() => setIsBuffering(false)}
+          onCanPlay={(e) => {
+            setIsBuffering(false);
+            if (e.currentTarget.paused && e.currentTarget.currentTime === 0) {
+              attemptAutoPlay(e.currentTarget);
+            }
+          }}
           onPlaying={() => setIsBuffering(false)}
           onLoadedMetadata={(e) => {
             const el = e.currentTarget;

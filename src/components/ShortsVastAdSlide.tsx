@@ -122,21 +122,40 @@ export function ShortsVastAdSlide({
     };
   }, [shouldMount, isVideo, mediaKind, resolved?.media_url]);
 
+  const activatedAtRef = useRef(0);
+  const touchStartPosRef = useRef<{ x: number; y: number } | null>(null);
+  const touchMovedRef = useRef(false);
+
+  // Reset pause state whenever sliding onto or away from the ad slide
+  useEffect(() => {
+    setPausedByUser(false);
+    touchMovedRef.current = false;
+    if (active) activatedAtRef.current = Date.now();
+  }, [active]);
+
   // Auto-play when snapped into view, pause when scrolled away
   useEffect(() => {
     const el = videoRef.current;
     if (!el || !isVideo) return;
     el.muted = muted;
     if (active && !pausedByUser) {
-      void el.play().catch(() => {
-        // Ignore transient autoplay rejection
+      void el.play().catch((err: unknown) => {
+        const name = (err as { name?: string } | null)?.name;
+        if (name === 'NotAllowedError' && !el.muted) {
+          el.muted = true;
+          void el.play().catch(() => {});
+        }
       });
     } else {
       el.pause();
     }
   }, [active, muted, pausedByUser, isVideo]);
 
-  const handleTogglePlay = () => {
+  const handleTogglePlay = (skipGuard = false) => {
+    if (!skipGuard && (!active || touchMovedRef.current || Date.now() - activatedAtRef.current < 350)) {
+      touchMovedRef.current = false;
+      return;
+    }
     const el = videoRef.current;
     if (!el) return;
     if (el.paused) {
@@ -177,12 +196,23 @@ export function ShortsVastAdSlide({
               el?.setAttribute('referrerpolicy', 'no-referrer');
             }}
             src={mediaKind === 'mp4' ? resolved.media_url : undefined}
+            autoPlay={active && !pausedByUser}
             loop
             muted={muted}
             playsInline
             preload={active ? 'auto' : 'metadata'}
-            onLoadedData={() => setVideoReady(true)}
-            onCanPlay={() => setVideoReady(true)}
+            onLoadedData={(e) => {
+              setVideoReady(true);
+              if (active && !pausedByUser && e.currentTarget.paused) {
+                void e.currentTarget.play().catch(() => {});
+              }
+            }}
+            onCanPlay={(e) => {
+              setVideoReady(true);
+              if (active && !pausedByUser && e.currentTarget.paused) {
+                void e.currentTarget.play().catch(() => {});
+              }
+            }}
             onPlaying={() => setVideoReady(true)}
             onError={() => setMediaFailed(true)}
             onTimeUpdate={(e) => {
@@ -200,22 +230,36 @@ export function ShortsVastAdSlide({
             </div>
           )}
 
-          {/* Tap screen to pause/play */}
+          {/* Tap screen to pause/play (ignores swipe gestures) */}
           <div
-            onClick={handleTogglePlay}
+            onClick={() => handleTogglePlay(false)}
+            onTouchStart={(e) => {
+              const t = e.touches[0];
+              if (t) {
+                touchStartPosRef.current = { x: t.clientX, y: t.clientY };
+                touchMovedRef.current = false;
+              }
+            }}
+            onTouchMove={(e) => {
+              const start = touchStartPosRef.current;
+              const t = e.touches[0];
+              if (start && t && (Math.abs(t.clientY - start.y) > 8 || Math.abs(t.clientX - start.x) > 8)) {
+                touchMovedRef.current = true;
+              }
+            }}
             role="button"
             tabIndex={0}
             aria-label={pausedByUser ? 'Play sponsored video' : 'Pause sponsored video'}
             onKeyDown={(e) => {
               if (e.key === 'Enter' || e.key === ' ') {
                 e.preventDefault();
-                handleTogglePlay();
+                handleTogglePlay(true);
               }
             }}
             className="absolute inset-0 z-10 cursor-pointer"
           />
 
-          {pausedByUser && (
+          {active && pausedByUser && (
             <div className="pointer-events-none absolute inset-0 z-10 flex items-center justify-center">
               <span className="flex h-14 w-14 items-center justify-center rounded-full border border-white/25 bg-[#09090D]/70 text-white backdrop-blur-md shadow-xl">
                 <Play className="h-6 w-6 fill-current ml-0.5" />
@@ -269,7 +313,7 @@ export function ShortsVastAdSlide({
               type="button"
               onClick={(e) => {
                 e.stopPropagation();
-                handleTogglePlay();
+                handleTogglePlay(true);
               }}
               aria-label={pausedByUser ? 'Play ad' : 'Pause ad'}
               className="flex h-10 w-10 items-center justify-center rounded-full bg-[#09090D]/75 border border-white/15 text-[#F8FAFC] backdrop-blur-md cursor-pointer hover:border-[#E50914] transition-colors"

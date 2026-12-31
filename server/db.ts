@@ -17,8 +17,9 @@ if (!USE_MONGODB) {
 }
 
 const rawDb = new DatabaseSync(USE_MONGODB ? ':memory:' : DB_PATH);
-const mongoMirror = USE_MONGODB ? new MongoMirror(MONGODB_URI, MONGODB_DB_NAME) : null;
+let mongoMirror: MongoMirror | null = USE_MONGODB ? new MongoMirror(MONGODB_URI, MONGODB_DB_NAME) : null;
 let mongoHydrated = false;
+let mongoFallbackActive = false;
 
 /**
  * Proxied DatabaseSync export: keeps all existing synchronous query code intact
@@ -40,7 +41,7 @@ export const db: DatabaseSync = new Proxy(rawDb, {
                 const res = (sTarget.run as (...a: unknown[]) => ReturnType<StatementSync['run']>)(
                   ...args
                 );
-                if (mongoHydrated) {
+                if (mongoHydrated && mongoMirror) {
                   mongoMirror.scheduleTableSync(mutatedTable);
                 }
                 return res;
@@ -365,18 +366,38 @@ export async function initDatabase(): Promise<{
   }
   if (!initPromise) {
     initPromise = (async () => {
-      const result = await mongoMirror.connectAndHydrate(rawDb, DB_PATH);
-      mongoHydrated = true;
-      // Ensure defaults exist even after hydration from an empty Atlas database
-      seedDatabase();
-      await mongoMirror.flush();
-      console.log(
-        `MongoDB Atlas connected (db=${MONGODB_DB_NAME}, docs=${result.totalDocuments}, migratedFromSqlite=${result.migratedFromSqlite})`
-      );
+      const mirror = mongoMirror;
+      if (!mirror) return;
+      try {
+        const result = await mirror.connectAndHydrate(rawDb, DB_PATH);
+        mongoHydrated = true;
+        // Ensure defaults exist even after hydration from an empty Atlas database
+        seedDatabase();
+        await mirror.flush();
+        console.log(
+          `MongoDB Atlas connected (db=${MONGODB_DB_NAME}, docs=${result.totalDocuments}, migratedFromSqlite=${result.migratedFromSqlite})`
+        );
+      } catch (err) {
+        if (process.env.NODE_ENV === 'production') {
+          throw err;
+        }
+        const message = err instanceof Error ? err.message : String(err);
+        console.error(
+          `MongoDB Atlas connection failed in development (${message}). Falling back to local in-memory SQLite so the dev server can start. Update MONGODB_URI to reconnect Atlas.`
+        );
+        await mirror.close().catch(() => {});
+        mongoMirror = null;
+        mongoHydrated = false;
+        mongoFallbackActive = true;
+        seedDatabase();
+      }
     })();
   }
   await initPromise;
-  return mongoMirror.getStatus();
+  if (mongoMirror) {
+    return mongoMirror.getStatus();
+  }
+  return { engine: 'sqlite', connected: true, dbName: 'kinovault.db (dev fallback)' };
 }
 
 export async function flushDatabaseSync(): Promise<void> {
@@ -400,7 +421,11 @@ export function getDatabaseStatus(): {
   if (mongoMirror) {
     return mongoMirror.getStatus();
   }
-  return { engine: 'sqlite', connected: true, dbName: 'kinovault.db' };
+  return {
+    engine: 'sqlite',
+    connected: true,
+    dbName: mongoFallbackActive ? 'kinovault.db (dev fallback)' : 'kinovault.db',
+  };
 }
 
 // Row mapping helpers
