@@ -125,6 +125,7 @@ export interface ShortsVastResolved {
   click_url?: string;
   title?: string;
   duration_seconds?: number;
+  skip_after_seconds?: number;
   impression_urls?: string[];
   html_code?: string;
   reason?: string;

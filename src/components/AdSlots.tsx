@@ -166,7 +166,7 @@ export function PrerollAdOverlay({
   const initialDelay = Math.min(15, Math.max(3, config.preroll_skip_seconds || 8));
   const hasVastCode = Boolean(config.preroll_vast_code && config.preroll_vast_code.trim().length > 0);
 
-  const [secondsLeft, setSecondsLeft] = useState(initialDelay);
+  const [elapsedSeconds, setElapsedSeconds] = useState(0);
   const [muted, setMuted] = useState(true);
   const [progress, setProgress] = useState(0);
   const [vastLoading, setVastLoading] = useState(hasVastCode);
@@ -176,12 +176,15 @@ export function PrerollAdOverlay({
   const videoRef = useRef<HTMLVideoElement>(null);
   const hlsRef = useRef<Hls | null>(null);
   const impressionSentRef = useRef(false);
+  const loopOffsetRef = useRef(0);
   const onCompleteRef = useRef(onComplete);
   onCompleteRef.current = onComplete;
 
   useEffect(() => {
-    setSecondsLeft(initialDelay);
-  }, [initialDelay]);
+    setElapsedSeconds(0);
+    setProgress(0);
+    loopOffsetRef.current = 0;
+  }, [initialDelay, vastResolved?.media_url]);
 
   // Resolve VAST via the backend first so User-Agent and Referer are preserved across manual
   // 302 wrapper redirects (preventing browser no-referrer Origin: null empty responses) and
@@ -265,15 +268,6 @@ export function PrerollAdOverlay({
     }
   }, [vastResolved]);
 
-  // Countdown starts once creative is ready (never burns skip seconds during VAST fetch)
-  useEffect(() => {
-    if (vastLoading || secondsLeft <= 0) return;
-    const timer = window.setInterval(() => {
-      setSecondsLeft((prev) => Math.max(0, prev - 1));
-    }, 1000);
-    return () => window.clearInterval(timer);
-  }, [vastLoading, secondsLeft]);
-
   const useVastVideo =
     hasVastCode &&
     vastResolved?.kind === 'video' &&
@@ -289,6 +283,26 @@ export function PrerollAdOverlay({
   const activeVideoUrl = useVastVideo ? vastResolved?.media_url || '' : useLegacyVideo ? config.preroll_media_url : '';
   const activeVideoKind = useVastVideo ? vastResolved?.media_kind || 'mp4' : 'mp4';
   const hasVideoCreative = Boolean(activeVideoUrl);
+
+  const targetDurationSeconds =
+    useVastVideo && vastResolved?.duration_seconds && vastResolved.duration_seconds > 0
+      ? vastResolved.duration_seconds
+      : 0;
+  const effectiveSkipSeconds =
+    useVastVideo && vastResolved?.skip_after_seconds && vastResolved.skip_after_seconds > 0
+      ? vastResolved.skip_after_seconds
+      : initialDelay;
+  const secondsLeft = Math.max(0, Math.ceil(effectiveSkipSeconds - elapsedSeconds));
+
+  // Wall-clock timer only for non-video creatives (HTML snippets / banner cards).
+  // Video creatives advance elapsedSeconds strictly from real media playback progress.
+  useEffect(() => {
+    if (vastLoading || hasVideoCreative) return;
+    const timer = window.setInterval(() => {
+      setElapsedSeconds((prev) => prev + 1);
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [vastLoading, hasVideoCreative]);
 
   // Mount HLS.js when VAST creative is an .m3u8 playlist
   useEffect(() => {
@@ -306,6 +320,10 @@ export function PrerollAdOverlay({
       hlsRef.current = hls;
       hls.loadSource(activeVideoUrl);
       hls.attachMedia(el);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        el.muted = true;
+        void el.play().catch(() => {});
+      });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (data.fatal) {
           setVastFailed(true);
@@ -314,6 +332,8 @@ export function PrerollAdOverlay({
       });
     } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
       el.src = activeVideoUrl;
+      el.muted = true;
+      void el.play().catch(() => {});
     } else {
       setVastFailed(true);
       onCompleteRef.current();
@@ -325,7 +345,7 @@ export function PrerollAdOverlay({
     };
   }, [useVastVideo, activeVideoKind, activeVideoUrl]);
 
-  const canSkip = !vastLoading && secondsLeft <= 0;
+  const canSkip = !vastLoading && elapsedSeconds >= effectiveSkipSeconds;
   const clickUrl =
     useVastVideo && vastResolved?.click_url && isValidHttpsUrl(vastResolved.click_url, false)
       ? vastResolved.click_url
@@ -352,17 +372,48 @@ export function PrerollAdOverlay({
           autoPlay
           muted={muted}
           playsInline
-          onEnded={onComplete}
+          onCanPlay={(e) => {
+            const el = e.currentTarget;
+            if (el.paused && el.currentTime === 0) {
+              el.muted = true;
+              setMuted(true);
+              void el.play().catch(() => {});
+            }
+          }}
+          onEnded={(e) => {
+            const el = e.currentTarget;
+            const clipDur = Number.isFinite(el.duration) && el.duration > 0 ? el.duration : 0;
+            const totalElapsed = loopOffsetRef.current + clipDur;
+            if (targetDurationSeconds > 0 && totalElapsed + 0.5 < targetDurationSeconds) {
+              loopOffsetRef.current = totalElapsed;
+              setElapsedSeconds(totalElapsed);
+              el.currentTime = 0;
+              void el.play().catch(() => {});
+              return;
+            }
+            onCompleteRef.current();
+          }}
           onError={() => {
             if (useVastVideo) {
               setVastFailed(true);
-              onComplete();
+              onCompleteRef.current();
             }
           }}
           onTimeUpdate={(e) => {
             const el = e.currentTarget;
-            if (Number.isFinite(el.duration) && el.duration > 0) {
-              setProgress(Math.min(100, (el.currentTime / el.duration) * 100));
+            const totalElapsed = loopOffsetRef.current + el.currentTime;
+            setElapsedSeconds(totalElapsed);
+            const denom =
+              targetDurationSeconds > 0
+                ? targetDurationSeconds
+                : Number.isFinite(el.duration) && el.duration > 0
+                  ? el.duration
+                  : 0;
+            if (denom > 0) {
+              setProgress(Math.min(100, (totalElapsed / denom) * 100));
+            }
+            if (targetDurationSeconds > 0 && totalElapsed >= targetDurationSeconds) {
+              onCompleteRef.current();
             }
           }}
           className="h-full w-full object-contain bg-black"

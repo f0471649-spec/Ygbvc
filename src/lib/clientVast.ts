@@ -11,6 +11,17 @@ function parseDurationSeconds(raw: string): number {
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
 }
 
+function parseSkipOffsetSeconds(raw: string, durationSeconds: number): number {
+  const clean = raw.trim();
+  if (!clean) return 0;
+  if (/^\d+(?:\.\d+)?%$/.test(clean)) {
+    const pct = Number(clean.slice(0, -1));
+    if (!Number.isFinite(pct) || pct <= 0 || pct >= 100 || durationSeconds <= 0) return 0;
+    return Math.max(1, Math.round((durationSeconds * pct) / 100));
+  }
+  return parseDurationSeconds(clean);
+}
+
 function isDirectVideoUrl(raw: string): 'mp4' | 'hls' | null {
   if (!isValidHttpsUrl(raw, true)) return null;
   if (/\.m3u8(?:$|[?#])/i.test(raw)) return 'hls';
@@ -106,6 +117,11 @@ function parseXmlDocument(
   const title = (titleEl?.textContent || '').trim().slice(0, 120) || 'Sponsored Video';
   const durationEl = doc.getElementsByTagName('Duration')[0];
   const durationSeconds = parseDurationSeconds(durationEl?.textContent || '');
+  const linearEl = doc.getElementsByTagName('Linear')[0];
+  const skipAfterSeconds = parseSkipOffsetSeconds(
+    linearEl?.getAttribute('skipoffset') || '',
+    durationSeconds
+  );
 
   return {
     impressions,
@@ -117,6 +133,7 @@ function parseXmlDocument(
       click_url: clickUrl || '',
       title,
       duration_seconds: durationSeconds,
+      ...(skipAfterSeconds > 0 ? { skip_after_seconds: skipAfterSeconds } : {}),
       impression_urls: impressions.slice(0, 8),
     },
   };

@@ -60,6 +60,18 @@ export function parseVastDurationSeconds(raw: string): number {
   return Number(match[1]) * 3600 + Number(match[2]) * 60 + Number(match[3]);
 }
 
+export function parseVastSkipOffsetSeconds(raw: string, durationSeconds: number = 0): number {
+  const clean = raw.trim();
+  if (!clean) return 0;
+  if (/^\d+(?:\.\d+)?%$/.test(clean)) {
+    const pct = Number(clean.slice(0, -1));
+    if (!Number.isFinite(pct) || pct <= 0 || pct >= 100 || durationSeconds <= 0) return 0;
+    return Math.max(1, Math.round((durationSeconds * pct) / 100));
+  }
+  const sec = parseVastDurationSeconds(clean);
+  return sec > 0 ? sec : 0;
+}
+
 interface ParsedMediaCandidate {
   url: string;
   kind: 'mp4' | 'hls';
@@ -158,6 +170,9 @@ export function parseVastXmlDocument(
 
   const title = extractFirstTagText(xml, 'AdTitle').slice(0, 120) || 'Sponsored Video';
   const durationSeconds = parseVastDurationSeconds(extractFirstTagText(xml, 'Duration'));
+  const linearMatch = xml.match(/<Linear(\s[^>]*)?>/i);
+  const rawSkipOffset = linearMatch ? parseAttr(linearMatch[1] || '', 'skipoffset') : '';
+  const skipAfterSeconds = parseVastSkipOffsetSeconds(rawSkipOffset, durationSeconds);
 
   return {
     impressions,
@@ -169,6 +184,7 @@ export function parseVastXmlDocument(
       click_url: clickUrl || '',
       title,
       duration_seconds: durationSeconds,
+      ...(skipAfterSeconds > 0 ? { skip_after_seconds: skipAfterSeconds } : {}),
       impression_urls: impressions.slice(0, 8),
     },
   };

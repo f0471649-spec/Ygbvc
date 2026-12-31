@@ -4,6 +4,7 @@ import {
   looksLikeDirectVideoUrl,
   looksLikeVastXml,
   parseVastDurationSeconds,
+  parseVastSkipOffsetSeconds,
   parseVastXmlDocument,
   resolveShortsVastPayload,
 } from './vast.ts';
@@ -118,4 +119,37 @@ test('parseVastXmlDocument prefers landscape media for video pre-roll', () => {
   const parsed = parseVastXmlDocument(xml, 'landscape');
   assert.equal(parsed.resolved?.media_url, 'https://cdn.example.com/landscape.mp4');
   assert.equal(parsed.resolved?.title, 'Landscape Pre-Roll');
+});
+
+test('parseVastSkipOffsetSeconds and parseVastXmlDocument extract skipoffset accurately', () => {
+  assert.equal(parseVastSkipOffsetSeconds('00:00:05', 20), 5);
+  assert.equal(parseVastSkipOffsetSeconds('25%', 20), 5);
+  assert.equal(parseVastSkipOffsetSeconds('00:00:10', 0), 10);
+  assert.equal(parseVastSkipOffsetSeconds('100%', 20), 0);
+  assert.equal(parseVastSkipOffsetSeconds('', 20), 0);
+
+  const xml = `
+    <VAST version="3.0">
+      <Ad id="3">
+        <InLine>
+          <AdTitle>Skippable Pre-Roll</AdTitle>
+          <Creatives>
+            <Creative>
+              <Linear skipoffset="00:00:05">
+                <Duration>00:00:20</Duration>
+                <MediaFiles>
+                  <MediaFile delivery="progressive" type="video/mp4" width="854" height="480">
+                    https://cdn.example.com/ad.mp4
+                  </MediaFile>
+                </MediaFiles>
+              </Linear>
+            </Creative>
+          </Creatives>
+        </InLine>
+      </Ad>
+    </VAST>
+  `;
+  const parsed = parseVastXmlDocument(xml, 'landscape');
+  assert.equal(parsed.resolved?.duration_seconds, 20);
+  assert.equal(parsed.resolved?.skip_after_seconds, 5);
 });
