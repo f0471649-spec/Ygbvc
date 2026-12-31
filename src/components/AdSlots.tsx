@@ -183,8 +183,9 @@ export function PrerollAdOverlay({
     setSecondsLeft(initialDelay);
   }, [initialDelay]);
 
-  // Resolve VAST tag directly from the viewer's browser first (so ad networks see real IP/UA/Referer),
-  // then fall back to the backend endpoint if CORS blocks it or fill is empty.
+  // Resolve VAST via the backend first so User-Agent and Referer are preserved across manual
+  // 302 wrapper redirects (preventing browser no-referrer Origin: null empty responses) and
+  // bypassing client ISP/adblock drops; fall back to direct browser fetch if backend has no fill.
   useEffect(() => {
     if (!hasVastCode) {
       setVastLoading(false);
@@ -210,22 +211,31 @@ export function PrerollAdOverlay({
       setVastLoading(false);
     };
 
-    const safetyTimer = window.setTimeout(finishEmpty, 6500);
+    const safetyTimer = window.setTimeout(finishEmpty, 11000);
 
     void (async () => {
       try {
+        const serverResolved = await api.getPrerollVastAd();
+        if (serverResolved.kind !== 'empty') {
+          finishResolved(serverResolved);
+          return;
+        }
         const clientResolved = await resolveClientVastTag(config.preroll_vast_code, 'landscape');
         if (clientResolved && clientResolved.kind === 'video') {
           finishResolved(clientResolved);
           return;
         }
-        const serverResolved = await api.getPrerollVastAd();
-        if (serverResolved.kind === 'empty') {
-          finishEmpty();
-          return;
-        }
-        finishResolved(serverResolved);
+        finishEmpty();
       } catch {
+        try {
+          const clientResolved = await resolveClientVastTag(config.preroll_vast_code, 'landscape');
+          if (clientResolved && clientResolved.kind === 'video') {
+            finishResolved(clientResolved);
+            return;
+          }
+        } catch {
+          // ignore
+        }
         finishEmpty();
       } finally {
         window.clearTimeout(safetyTimer);

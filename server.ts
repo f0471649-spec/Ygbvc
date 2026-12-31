@@ -50,7 +50,11 @@ import {
   resolveCatalogVideoStream,
   type StoredVideoStreamRow,
 } from './server/streamEngine.ts';
-import { resolveShortsVastPayload, resolveVastPayload } from './server/vast.ts';
+import {
+  resolveShortsVastPayload,
+  resolveVastPayload,
+  type VastRequestContext,
+} from './server/vast.ts';
 
 const app = express();
 app.disable('x-powered-by');
@@ -1093,7 +1097,28 @@ app.get('/api/ads/config', (_req, res) => {
   res.json(getAdSettings());
 });
 
-app.get('/api/ads/shorts-vast', async (_req, res) => {
+function extractVastContext(req: express.Request): VastRequestContext {
+  const rawUa = typeof req.headers['user-agent'] === 'string' ? req.headers['user-agent'].trim() : '';
+  const rawOrigin = typeof req.headers.origin === 'string' ? req.headers.origin.trim() : '';
+  const rawReferer = typeof req.headers.referer === 'string' ? req.headers.referer.trim() : '';
+  const rawLang =
+    typeof req.headers['accept-language'] === 'string' ? req.headers['accept-language'].trim() : '';
+
+  let referer = '';
+  if (rawReferer && isValidHttpsUrl(rawReferer, false)) {
+    referer = rawReferer;
+  } else if (rawOrigin && isValidHttpsUrl(rawOrigin, false)) {
+    referer = `${rawOrigin.replace(/\/+$/, '')}/`;
+  }
+
+  return {
+    userAgent: rawUa || undefined,
+    referer: referer || undefined,
+    acceptLanguage: rawLang || undefined,
+  };
+}
+
+app.get('/api/ads/shorts-vast', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ads = getAdSettings();
   if (!ads.shorts_vast_enabled || !ads.shorts_vast_code.trim()) {
@@ -1101,7 +1126,7 @@ app.get('/api/ads/shorts-vast', async (_req, res) => {
     return;
   }
   try {
-    const resolved = await resolveShortsVastPayload(ads.shorts_vast_code);
+    const resolved = await resolveShortsVastPayload(ads.shorts_vast_code, extractVastContext(req));
     res.json(resolved);
   } catch (err) {
     res.json({
@@ -1111,7 +1136,7 @@ app.get('/api/ads/shorts-vast', async (_req, res) => {
   }
 });
 
-app.get('/api/ads/preroll-vast', async (_req, res) => {
+app.get('/api/ads/preroll-vast', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ads = getAdSettings();
   if (!ads.preroll_enabled || !ads.preroll_vast_code.trim()) {
@@ -1119,7 +1144,11 @@ app.get('/api/ads/preroll-vast', async (_req, res) => {
     return;
   }
   try {
-    const resolved = await resolveVastPayload(ads.preroll_vast_code, 'landscape');
+    const resolved = await resolveVastPayload(
+      ads.preroll_vast_code,
+      'landscape',
+      extractVastContext(req)
+    );
     res.json(resolved);
   } catch (err) {
     res.json({
@@ -1129,7 +1158,7 @@ app.get('/api/ads/preroll-vast', async (_req, res) => {
   }
 });
 
-app.get('/api/ads/interstitial', async (_req, res) => {
+app.get('/api/ads/interstitial', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ads = getAdSettings();
   const raw = ads.interstitial_code.trim();
@@ -1138,7 +1167,7 @@ app.get('/api/ads/interstitial', async (_req, res) => {
     return;
   }
   try {
-    const resolved = await resolveVastPayload(raw, 'landscape');
+    const resolved = await resolveVastPayload(raw, 'landscape', extractVastContext(req));
     if (resolved.kind === 'empty' && isValidHttpsUrl(raw, false) && !/\s/.test(raw)) {
       res.json({ kind: 'link', click_url: raw, title: 'Sponsored Partner' });
       return;
@@ -1153,7 +1182,7 @@ app.get('/api/ads/interstitial', async (_req, res) => {
   }
 });
 
-app.get('/api/ads/outstream', async (_req, res) => {
+app.get('/api/ads/outstream', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ads = getAdSettings();
   const raw = ads.outstream_code.trim();
@@ -1162,7 +1191,7 @@ app.get('/api/ads/outstream', async (_req, res) => {
     return;
   }
   try {
-    const resolved = await resolveVastPayload(raw, 'landscape');
+    const resolved = await resolveVastPayload(raw, 'landscape', extractVastContext(req));
     if (resolved.kind === 'empty' && isValidHttpsUrl(raw, false) && !/\s/.test(raw)) {
       res.json({ kind: 'link', click_url: raw, title: 'Sponsored Partner' });
       return;
@@ -1177,7 +1206,7 @@ app.get('/api/ads/outstream', async (_req, res) => {
   }
 });
 
-app.get('/api/ads/ibv', async (_req, res) => {
+app.get('/api/ads/ibv', async (req, res) => {
   res.setHeader('Cache-Control', 'no-store');
   const ads = getAdSettings();
   const raw = ads.ibv_code.trim();
@@ -1186,7 +1215,7 @@ app.get('/api/ads/ibv', async (_req, res) => {
     return;
   }
   try {
-    const resolved = await resolveVastPayload(raw, 'landscape');
+    const resolved = await resolveVastPayload(raw, 'landscape', extractVastContext(req));
     if (resolved.kind === 'empty' && isValidHttpsUrl(raw, false) && !/\s/.test(raw)) {
       res.json({ kind: 'link', click_url: raw, title: 'Sponsored Partner' });
       return;

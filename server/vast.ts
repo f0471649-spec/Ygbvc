@@ -3,9 +3,17 @@ import type { ShortsVastResolved } from '../shared/types.ts';
 import { assertPublicDns } from './metaFetch.ts';
 
 const MAX_VAST_BYTES = 512 * 1024;
-const MAX_REDIRECTS = 3;
-const MAX_WRAPPER_HOPS = 3;
-const FETCH_TIMEOUT_MS = 6000;
+const MAX_REDIRECTS = 4;
+const MAX_WRAPPER_HOPS = 4;
+const FETCH_TIMEOUT_MS = 8000;
+const DEFAULT_VAST_UA =
+  'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36';
+
+export interface VastRequestContext {
+  userAgent?: string;
+  referer?: string;
+  acceptLanguage?: string;
+}
 
 function decodeXmlEntities(input: string): string {
   return input
@@ -177,14 +185,26 @@ export function looksLikeDirectVideoUrl(raw: string): 'mp4' | 'hls' | null {
   return null;
 }
 
-async function safeFetchVastXml(startUrl: string): Promise<string> {
+async function safeFetchVastXml(startUrl: string, ctx?: VastRequestContext): Promise<string> {
   let currentUrl = startUrl;
+  const ua = (ctx?.userAgent || '').replace(/[\r\n]/g, '').trim().slice(0, 300) || DEFAULT_VAST_UA;
+  const refererRaw = (ctx?.referer || '').replace(/[\r\n]/g, '').trim();
+  const referer = refererRaw && isValidHttpsUrl(refererRaw, false) ? refererRaw : '';
+  const acceptLanguage = (ctx?.acceptLanguage || '').replace(/[\r\n]/g, '').trim().slice(0, 80);
+
   for (let hop = 0; hop <= MAX_REDIRECTS; hop += 1) {
     if (!isValidHttpsUrl(currentUrl, false)) {
       throw new Error('Only https:// VAST URLs are allowed.');
     }
     const parsed = new URL(currentUrl);
     await assertPublicDns(parsed.hostname);
+
+    const headers: Record<string, string> = {
+      Accept: 'application/xml, text/xml, */*;q=0.8',
+      'User-Agent': ua,
+    };
+    if (referer) headers.Referer = referer;
+    if (acceptLanguage) headers['Accept-Language'] = acceptLanguage;
 
     const controller = new AbortController();
     const timer = setTimeout(() => controller.abort(), FETCH_TIMEOUT_MS);
@@ -193,10 +213,7 @@ async function safeFetchVastXml(startUrl: string): Promise<string> {
         method: 'GET',
         redirect: 'manual',
         signal: controller.signal,
-        headers: {
-          Accept: 'application/xml, text/xml, */*;q=0.8',
-          'User-Agent': 'Mozilla/5.0 (compatible; KinoVaultVastFetcher/1.0)',
-        },
+        headers,
       });
 
       if (res.status >= 300 && res.status < 400) {
@@ -238,7 +255,8 @@ async function safeFetchVastXml(startUrl: string): Promise<string> {
  */
 export async function resolveVastPayload(
   rawInput: string,
-  orientation: 'vertical' | 'landscape' = 'vertical'
+  orientation: 'vertical' | 'landscape' = 'vertical',
+  ctx?: VastRequestContext
 ): Promise<ShortsVastResolved> {
   const trimmed = String(rawInput || '').trim();
   if (!trimmed) {
@@ -277,7 +295,7 @@ export async function resolveVastPayload(
     if (first.wrapperUrl) {
       let nextUrl: string | undefined = first.wrapperUrl;
       for (let hop = 0; hop < MAX_WRAPPER_HOPS && nextUrl; hop += 1) {
-        const xml = await safeFetchVastXml(nextUrl);
+        const xml = await safeFetchVastXml(nextUrl, ctx);
         const step = parseVastXmlDocument(xml, orientation);
         collectedImpressions.push(...step.impressions);
         if (!fallbackClick && step.clickUrl) fallbackClick = step.clickUrl;
@@ -302,7 +320,7 @@ export async function resolveVastPayload(
     let currentUrl: string | undefined = trimmed;
 
     for (let hop = 0; hop <= MAX_WRAPPER_HOPS && currentUrl; hop += 1) {
-      const xml = await safeFetchVastXml(currentUrl);
+      const xml = await safeFetchVastXml(currentUrl, ctx);
       if (!looksLikeVastXml(xml)) {
         // Handle servers returning JSON or plain direct video URL
         const maybeVideo = looksLikeDirectVideoUrl(xml.trim());
@@ -343,6 +361,9 @@ export async function resolveVastPayload(
   };
 }
 
-export async function resolveShortsVastPayload(rawInput: string): Promise<ShortsVastResolved> {
-  return resolveVastPayload(rawInput, 'vertical');
+export async function resolveShortsVastPayload(
+  rawInput: string,
+  ctx?: VastRequestContext
+): Promise<ShortsVastResolved> {
+  return resolveVastPayload(rawInput, 'vertical', ctx);
 }
