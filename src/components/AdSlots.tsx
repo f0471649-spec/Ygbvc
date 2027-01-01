@@ -40,8 +40,8 @@ const SANDBOX_FIT_SCRIPT = `(function(){
       if(sh > h) h = sh;
     }
 
-    if(w > 0 && h > 0 && (w > vw + 1 || h > vh + 1)){
-      var scale = Math.max(0.25, Math.min(1, vw / w, vh / h));
+    if(w > 0 && h > 0 && (Math.abs(w - vw) > 2 || Math.abs(h - vh) > 2)){
+      var scale = Math.max(0.25, Math.min(2.2, vw / w, vh / h));
       stage.style.transform = 'scale(' + scale.toFixed(4) + ')';
     } else {
       stage.style.transform = '';
@@ -125,11 +125,12 @@ export function SandboxedAdFrame({
 export function InFeedAdCard({
   adIndex,
   code,
-  edgeToEdge = false,
+  fillRow = false,
 }: {
   adIndex: number;
   code: string;
   edgeToEdge?: boolean;
+  fillRow?: boolean;
 }) {
   const hasRealCode = code.trim().length > 0;
   const directUrl = extractSafeHttpUrlFromCode(code);
@@ -143,10 +144,12 @@ export function InFeedAdCard({
   return (
     <article
       data-testid="in-feed-ad-card"
-      className="group flex flex-col rounded-none bg-[#12121A] overflow-hidden"
+      className={`group flex w-full flex-col rounded-none bg-[#12121A] overflow-hidden ${
+        fillRow ? 'h-full min-h-[160px]' : 'aspect-[6/5]'
+      }`}
       aria-label={`Partner content slot ${adIndex}`}
     >
-      <div className={`relative aspect-video w-full overflow-hidden bg-gradient-to-br ${gradient}`}>
+      <div className={`relative flex-1 min-h-0 h-full w-full overflow-hidden bg-gradient-to-br ${gradient}`}>
         {hasRealCode && !isValidHttpsUrl(code.trim()) ? (
           <SandboxedAdFrame
             code={code}
@@ -169,8 +172,6 @@ export function InFeedAdCard({
           </div>
         )}
       </div>
-
-      <div className={`flex items-start justify-between gap-3 py-1 sm:py-1.5 ${edgeToEdge ? 'px-1.5 sm:px-0' : 'px-0'}`} aria-hidden="true" />
     </article>
   );
 }

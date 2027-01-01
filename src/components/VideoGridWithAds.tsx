@@ -38,6 +38,7 @@ export function VideoGridWithAds({
             adIndex={item.adIndex}
             code={adConfig.native_ad_code}
             edgeToEdge={edgeToEdge}
+            fillRow
           />
         ) : (
           <VideoCard
