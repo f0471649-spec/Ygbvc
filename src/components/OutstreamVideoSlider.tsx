@@ -229,8 +229,19 @@ export function OutstreamVideoSlider({
                   setProgress(Math.min(100, (el.currentTime / el.duration) * 100));
                 }
               }}
-              className="h-full w-full object-cover bg-black"
+              className="h-full w-full object-contain bg-black"
             />
+            {safeClickUrl && (
+              <a
+                href={safeClickUrl}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="absolute bottom-2 left-2 z-20 inline-flex items-center gap-1 rounded-md bg-[#E50914]/95 px-2.5 py-1 text-[10px] font-semibold text-white shadow-md hover:bg-[#F40612] transition-colors"
+              >
+                <span>Visit</span>
+                <ExternalLink className="h-2.5 w-2.5" />
+              </a>
+            )}
             <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-white/20">
               <div className="h-full bg-[#E50914]" style={{ width: `${progress}%` }} />
             </div>
@@ -245,31 +256,22 @@ export function OutstreamVideoSlider({
             />
           </div>
         ) : (
-          <div className="flex aspect-video w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#161622] via-[#12121A] to-[#231015] px-4 text-center">
+          <div className="relative flex aspect-video w-full flex-col items-center justify-center gap-2 bg-gradient-to-br from-[#161622] via-[#12121A] to-[#231015] px-4 text-center">
             <Sparkles className="h-6 w-6 text-[#E50914]" />
-            <p className="text-xs font-semibold text-[#F8FAFC]">
-              {resolved.title || 'Featured Partner'}
-            </p>
+            {safeClickUrl && (
+              <a
+                href={safeClickUrl}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="inline-flex items-center gap-1 rounded-md bg-[#E50914] px-3 py-1.5 text-[11px] font-semibold text-white hover:bg-[#F40612] transition-colors"
+              >
+                <span>Visit</span>
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            )}
           </div>
         )}
       </div>
-
-      {safeClickUrl && (
-        <div className="flex items-center justify-between gap-2 border-t border-[#1F1F2E] bg-[#12121A] px-2.5 py-2">
-          <p className="min-w-0 truncate text-[11px] font-medium text-[#CBD5E1]">
-            {resolved.title || 'Featured'}
-          </p>
-          <a
-            href={safeClickUrl}
-            target="_blank"
-            rel="noopener noreferrer nofollow"
-            className="inline-flex shrink-0 items-center gap-1 rounded-md bg-[#E50914] px-2.5 py-1 text-[10px] font-semibold text-white hover:bg-[#F40612] transition-colors"
-          >
-            <span>Visit</span>
-            <ExternalLink className="h-2.5 w-2.5" />
-          </a>
-        </div>
-      )}
     </aside>
   );
 }

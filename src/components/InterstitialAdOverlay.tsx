@@ -236,27 +236,22 @@ export function InterstitialAdOverlay({
                 {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
               </button>
 
-              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/20">
-                <div className="h-full bg-[#E50914]" style={{ width: `${progress}%` }} />
-              </div>
-            </div>
-
-            {safeClickUrl && (
-              <div className="flex items-center justify-between gap-3 border-t border-[#1F1F2E] bg-[#12121A] px-4 py-3">
-                <p className="truncate text-xs sm:text-sm font-medium text-[#F8FAFC]">
-                  {resolved.title || ''}
-                </p>
+              {safeClickUrl && (
                 <a
                   href={safeClickUrl}
                   target="_blank"
                   rel="noopener noreferrer nofollow"
-                  className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-[#E50914] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F40612] transition-colors"
+                  className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-lg bg-[#E50914]/95 px-4 py-2 text-xs font-semibold text-white shadow-lg hover:bg-[#F40612] transition-colors"
                 >
                   <span>Visit</span>
                   <ExternalLink className="h-3.5 w-3.5" />
                 </a>
+              )}
+
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 h-1 bg-white/20">
+                <div className="h-full bg-[#E50914]" style={{ width: `${progress}%` }} />
               </div>
-            )}
+            </div>
           </div>
         ) : resolved?.kind === 'html' && sandboxedHtmlDoc ? (
           <div className="h-full w-full max-w-4xl overflow-hidden rounded-2xl border border-[#1F1F2E] bg-[#12121A] shadow-2xl">
@@ -271,14 +266,6 @@ export function InterstitialAdOverlay({
           <div className="w-full max-w-md rounded-2xl border border-[#1F1F2E] bg-[#12121A] p-7 text-center shadow-2xl space-y-5">
             <div className="mx-auto inline-flex h-14 w-14 items-center justify-center rounded-2xl border border-[#E50914]/35 bg-[#E50914]/15 text-[#E50914]">
               <Sparkles className="h-7 w-7" />
-            </div>
-            <div className="space-y-1.5">
-              <h2 className="font-display text-xl font-bold text-[#F8FAFC]">
-                Featured Partner
-              </h2>
-              <p className="text-sm text-[#94A3B8] leading-relaxed">
-                Check out our partner, or continue to your page.
-              </p>
             </div>
             <div className="flex flex-col gap-2.5 sm:flex-row">
               {safeClickUrl && (

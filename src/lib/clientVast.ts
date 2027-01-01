@@ -95,6 +95,7 @@ function parseXmlDocument(
 
     let score = 0;
     if (kind === 'mp4') score += 500;
+    if (mime.includes('mp4') || /\.mp4(?:$|\?)/i.test(url)) score += 60;
     if (delivery === 'progressive') score += 100;
     if (width > 0 && height > 0) {
       if (orientation === 'vertical' && height > width) score += 150;

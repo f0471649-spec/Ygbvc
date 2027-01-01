@@ -6,11 +6,80 @@ import type { AdSettings, ShortsVastResolved } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
 import { resolveClientVastTag } from '../lib/clientVast.ts';
 
+const SANDBOX_FIT_SCRIPT = `(function(){
+  var scheduled = false;
+  function parsePx(v){
+    if(v == null) return 0;
+    var s = String(v).trim();
+    if(!s || /%|vw|vh|auto|em|rem/i.test(s)) return 0;
+    var n = parseFloat(s);
+    return Number.isFinite(n) && n > 0 ? n : 0;
+  }
+  function fit(){
+    scheduled = false;
+    var stage = document.getElementById('kv-ad-stage');
+    if(!stage) return;
+    var vw = window.innerWidth || document.documentElement.clientWidth || 0;
+    var vh = window.innerHeight || document.documentElement.clientHeight || 0;
+    if(vw < 20 || vh < 20) return;
+
+    var w = 0, h = 0;
+    var frames = stage.querySelectorAll('iframe');
+    for(var i=0;i<frames.length;i++){
+      var f = frames[i];
+      var fw = parsePx(f.getAttribute('width')) || parsePx(f.style.width) || f.offsetWidth || 0;
+      var fh = parsePx(f.getAttribute('height')) || parsePx(f.style.height) || f.offsetHeight || 0;
+      if(fw > w) w = fw;
+      if(fh > h) h = fh;
+    }
+
+    if(!w || !h){
+      var sw = stage.scrollWidth || stage.offsetWidth || 0;
+      var sh = stage.scrollHeight || stage.offsetHeight || 0;
+      if(sw > w) w = sw;
+      if(sh > h) h = sh;
+    }
+
+    if(w > 0 && h > 0 && (w > vw + 1 || h > vh + 1)){
+      var scale = Math.max(0.25, Math.min(1, vw / w, vh / h));
+      stage.style.transform = 'scale(' + scale.toFixed(4) + ')';
+    } else {
+      stage.style.transform = '';
+    }
+  }
+  function schedule(){
+    if(scheduled) return;
+    scheduled = true;
+    (window.requestAnimationFrame || setTimeout)(fit, 16);
+  }
+  window.addEventListener('DOMContentLoaded', schedule);
+  window.addEventListener('load', schedule);
+  window.addEventListener('resize', schedule);
+  if(window.ResizeObserver){
+    try{ new ResizeObserver(schedule).observe(document.documentElement); }catch(e){}
+  }
+  if(window.MutationObserver){
+    try{
+      var obs = new MutationObserver(function(muts){
+        for(var i=0;i<muts.length;i++){
+          var t = muts[i].target;
+          if(t && t.id === 'kv-ad-stage' && muts[i].type === 'attributes') continue;
+          schedule();
+          return;
+        }
+      });
+      obs.observe(document.documentElement, {childList:true, subtree:true, attributes:true, attributeFilter:['width','height','src','style']});
+    }catch(e){}
+  }
+  [120, 400, 900, 1800, 3200].forEach(function(ms){ setTimeout(schedule, ms); });
+})();`;
+
 /**
- * Strictly sandboxed iframe renderer for owner-configured Adsterra HTML/script snippets.
- * Never injects third-party scripts into the main React DOM.
+ * Strictly sandboxed iframe renderer for owner-configured HTML/script banner snippets.
+ * Proportionally scales oversized fixed-pixel creatives (e.g. 300x250) down to fit the
+ * card without cropping or zooming, and never injects third-party scripts into the main DOM.
  */
-function SandboxedAdFrame({
+export function SandboxedAdFrame({
   code,
   title,
   className = 'w-full h-full border-0',
@@ -26,10 +95,15 @@ function SandboxedAdFrame({
     <meta charset="utf-8" />
     <meta name="viewport" content="width=device-width,initial-scale=1" />
     <style>
-      html,body{margin:0;padding:0;background:#12121A;color:#F8FAFC;font-family:system-ui,sans-serif;overflow:hidden;display:flex;align-items:center;justify-content:center;min-height:100vh;}
+      *,*::before,*::after{box-sizing:border-box;}
+      html,body{margin:0;padding:0;width:100%;height:100%;background:#12121A;color:#F8FAFC;font-family:system-ui,sans-serif;overflow:hidden;display:flex;align-items:center;justify-content:center;}
+      #kv-ad-stage{display:inline-flex;align-items:center;justify-content:center;flex-shrink:0;transform-origin:center center;max-width:none;max-height:none;}
+      #kv-ad-stage img,#kv-ad-stage video{max-width:100vw;max-height:100vh;width:auto;height:auto;object-fit:contain;display:block;}
+      #kv-ad-stage iframe{border:0;display:block;}
     </style>
+    <script>${SANDBOX_FIT_SCRIPT}<\/script>
   </head>
-  <body>${code}</body>
+  <body><div id="kv-ad-stage">${code}</div></body>
 </html>`;
   }, [code]);
 
@@ -96,13 +170,7 @@ export function InFeedAdCard({
         )}
       </div>
 
-      <div className={`flex items-start justify-between gap-3 py-1.5 sm:py-2.5 ${edgeToEdge ? 'px-1.5 sm:px-0' : 'px-0'}`}>
-        <div className="min-w-0">
-          <p className="truncate text-[14px] font-semibold text-[#F8FAFC]">
-            Partner Spotlight
-          </p>
-        </div>
-      </div>
+      <div className={`flex items-start justify-between gap-3 py-1 sm:py-1.5 ${edgeToEdge ? 'px-1.5 sm:px-0' : 'px-0'}`} aria-hidden="true" />
     </article>
   );
 }
@@ -459,9 +527,7 @@ export function PrerollAdOverlay({
             <ExternalLink className="h-3.5 w-3.5" />
           </a>
         ) : (
-          <span className="text-xs text-[#94A3B8]">
-            {vastResolved?.title || ''}
-          </span>
+          <span />
         )}
 
         <button

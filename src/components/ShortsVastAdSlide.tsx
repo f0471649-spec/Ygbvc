@@ -273,14 +273,8 @@ export function ShortsVastAdSlide({
             className="pointer-events-none absolute inset-x-0 bottom-0 z-10 h-44 bg-gradient-to-t from-black/85 via-black/40 to-transparent"
           />
 
-          {/* Bottom-left info + CTA */}
+          {/* Bottom-left CTA */}
           <div className="absolute bottom-5 left-3.5 right-16 z-20 space-y-2.5">
-            {resolved.title && (
-              <h2 className="line-clamp-2 text-sm sm:text-[15px] font-semibold text-white leading-snug drop-shadow-[0_1px_4px_rgba(0,0,0,0.95)]">
-                {resolved.title}
-              </h2>
-            )}
-
             {safeClickUrl && (
               <a
                 href={safeClickUrl}

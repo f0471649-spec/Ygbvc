@@ -1,16 +1,18 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import Hls from 'hls.js';
 import { ExternalLink, Sparkles, Volume2, VolumeX } from 'lucide-react';
 import { isValidHttpsUrl } from '../../shared/logic.ts';
 import type { ShortsVastResolved } from '../../shared/types.ts';
 import { api } from '../lib/api.ts';
+import { resolveClientVastTag } from '../lib/clientVast.ts';
+import { SandboxedAdFrame } from './AdSlots.tsx';
 
 /**
  * Fixed In-Banner Video (IBV) / Header MP4 Video Banner placed inline
  * between the Shorts shelf and Discover Videos section on the Home screen.
  *
  * Supports VAST Tag URL / raw VAST XML, direct MP4/HLS video URLs,
- * HTML/JS/iframe snippets (sandboxed), and direct https:// sponsor links.
+ * HTML/JS/iframe snippets (sandboxed & proportionally scaled), and direct https:// sponsor links.
  * Silently hides when disabled, empty, no-fill, or on media error.
  */
 export function InBannerVideoSlot({
@@ -26,6 +28,7 @@ export function InBannerVideoSlot({
   const [muted, setMuted] = useState(true);
   const [progress, setProgress] = useState(0);
   const [mediaFailed, setMediaFailed] = useState(false);
+  const [naturalRatio, setNaturalRatio] = useState<number>(16 / 9);
 
   const videoRef = useRef<HTMLVideoElement | null>(null);
   const hlsRef = useRef<Hls | null>(null);
@@ -38,19 +41,48 @@ export function InBannerVideoSlot({
     if (!isEnabled) {
       setResolved(null);
       setMediaFailed(false);
+      setNaturalRatio(16 / 9);
       impressionSentRef.current = false;
       return;
     }
     let cancelled = false;
     setMediaFailed(false);
-    api
-      .getIbvAd()
-      .then((res) => {
-        if (!cancelled) setResolved(res);
-      })
-      .catch(() => {
-        if (!cancelled) setResolved({ kind: 'empty', reason: 'Unable to load video banner ad.' });
-      });
+    setNaturalRatio(16 / 9);
+    impressionSentRef.current = false;
+
+    void (async () => {
+      try {
+        const serverRes = await api.getIbvAd();
+        if (cancelled) return;
+        if (serverRes.kind === 'video' || serverRes.kind === 'html') {
+          setResolved(serverRes);
+          return;
+        }
+        // Fallback to direct browser VAST fetch when datacenter backend gets no fill / falls back to link
+        const clientRes = await resolveClientVastTag(trimmedCode, 'landscape');
+        if (cancelled) return;
+        if (clientRes && clientRes.kind === 'video') {
+          setResolved(clientRes);
+          return;
+        }
+        setResolved(serverRes);
+      } catch {
+        try {
+          const clientRes = await resolveClientVastTag(trimmedCode, 'landscape');
+          if (cancelled) return;
+          if (clientRes && clientRes.kind === 'video') {
+            setResolved(clientRes);
+            return;
+          }
+        } catch {
+          // ignore
+        }
+        if (!cancelled) {
+          setResolved({ kind: 'empty', reason: 'Unable to load video banner ad.' });
+        }
+      }
+    })();
+
     return () => {
       cancelled = true;
     };
@@ -97,11 +129,17 @@ export function InBannerVideoSlot({
       hlsRef.current = hls;
       hls.loadSource(resolved.media_url);
       hls.attachMedia(el);
+      hls.on(Hls.Events.MANIFEST_PARSED, () => {
+        el.muted = true;
+        void el.play().catch(() => {});
+      });
       hls.on(Hls.Events.ERROR, (_e, data) => {
         if (data.fatal) setMediaFailed(true);
       });
     } else if (el.canPlayType('application/vnd.apple.mpegurl')) {
       el.src = resolved.media_url;
+      el.muted = true;
+      void el.play().catch(() => {});
     } else {
       setMediaFailed(true);
     }
@@ -121,28 +159,13 @@ export function InBannerVideoSlot({
     });
   }, [isVideo, muted]);
 
-  const sandboxedHtmlDoc = useMemo(() => {
-    if (resolved?.kind !== 'html' || !resolved.html_code) return '';
-    return `<!doctype html>
-<html>
-  <head>
-    <meta charset="utf-8" />
-    <meta name="viewport" content="width=device-width,initial-scale=1" />
-    <style>
-      html,body{margin:0;padding:0;width:100%;height:100%;background:#12121A;color:#F8FAFC;font-family:system-ui,sans-serif;overflow:hidden;display:flex;align-items:center;justify-content:center;}
-      img,video,iframe{max-width:100%;max-height:100%;}
-    </style>
-  </head>
-  <body>${resolved.html_code}</body>
-</html>`;
-  }, [resolved?.kind, resolved?.html_code]);
-
   if (!isEnabled || !resolved || resolved.kind === 'empty' || (resolved.kind === 'video' && mediaFailed)) {
     return null;
   }
 
   const safeClickUrl =
     resolved.click_url && isValidHttpsUrl(resolved.click_url, false) ? resolved.click_url : '';
+  const isVerticalVideo = naturalRatio < 0.95;
 
   return (
     <section
@@ -151,8 +174,15 @@ export function InBannerVideoSlot({
       className={`mx-auto w-full max-w-[1040px] overflow-hidden rounded-none border-y sm:border border-[#1F1F2E] bg-[#12121A] shadow-xl ${className}`.trim()}
     >
       {isVideo && resolved.media_url ? (
-        <div className="flex flex-col md:flex-row">
-          <div className="relative h-[180px] sm:h-[210px] md:h-[200px] md:w-[360px] shrink-0 overflow-hidden bg-black">
+        <div className="flex w-full items-center justify-center bg-black">
+          <div
+            className={`relative overflow-hidden bg-black ${
+              isVerticalVideo
+                ? 'h-[400px] sm:h-[460px] max-w-full'
+                : 'w-full max-w-[780px] max-h-[460px]'
+            }`}
+            style={{ aspectRatio: String(naturalRatio) }}
+          >
             <video
               ref={(el) => {
                 videoRef.current = el;
@@ -163,6 +193,23 @@ export function InBannerVideoSlot({
               muted={muted}
               loop
               playsInline
+              onLoadedMetadata={(e) => {
+                const el = e.currentTarget;
+                if (el.videoWidth > 0 && el.videoHeight > 0) {
+                  const ratio = el.videoWidth / el.videoHeight;
+                  if (Number.isFinite(ratio) && ratio > 0.25 && ratio < 4) {
+                    setNaturalRatio(ratio);
+                  }
+                }
+              }}
+              onCanPlay={(e) => {
+                const el = e.currentTarget;
+                if (el.paused) {
+                  el.muted = true;
+                  setMuted(true);
+                  void el.play().catch(() => {});
+                }
+              }}
               onError={() => setMediaFailed(true)}
               onTimeUpdate={(e) => {
                 const el = e.currentTarget;
@@ -170,82 +217,57 @@ export function InBannerVideoSlot({
                   setProgress(Math.min(100, (el.currentTime / el.duration) * 100));
                 }
               }}
-              className="h-full w-full object-cover bg-black"
+              className="h-full w-full object-contain bg-black"
             />
 
             <button
               type="button"
               onClick={() => setMuted((m) => !m)}
               aria-label={muted ? 'Unmute video banner' : 'Mute video banner'}
-              className="absolute top-2.5 right-2.5 inline-flex h-7 w-7 items-center justify-center rounded-full border border-white/20 bg-[#09090D]/80 text-white hover:border-[#E50914] transition-colors cursor-pointer"
+              className="absolute top-2.5 right-2.5 z-20 inline-flex h-8 w-8 items-center justify-center rounded-full border border-white/20 bg-[#09090D]/80 text-white hover:border-[#E50914] transition-colors cursor-pointer"
             >
-              {muted ? <VolumeX className="h-3.5 w-3.5" /> : <Volume2 className="h-3.5 w-3.5" />}
+              {muted ? <VolumeX className="h-4 w-4" /> : <Volume2 className="h-4 w-4" />}
             </button>
 
-            <div className="pointer-events-none absolute inset-x-0 bottom-0 h-0.5 bg-white/20">
+            {safeClickUrl && (
+              <a
+                href={safeClickUrl}
+                target="_blank"
+                rel="noopener noreferrer nofollow"
+                className="absolute bottom-3 left-3 z-20 inline-flex items-center gap-1.5 rounded-lg bg-[#E50914]/95 px-3.5 py-2 text-xs md:text-sm font-semibold text-white shadow-lg hover:bg-[#F40612] transition-colors whitespace-nowrap"
+              >
+                <span>Visit</span>
+                <ExternalLink className="h-3.5 w-3.5" />
+              </a>
+            )}
+
+            <div className="pointer-events-none absolute inset-x-0 bottom-0 z-20 h-1 bg-white/20">
               <div className="h-full bg-[#E50914]" style={{ width: `${progress}%` }} />
             </div>
           </div>
-
-          <div className="flex flex-1 flex-col justify-between gap-3 p-4 md:p-5 bg-gradient-to-r from-[#12121A] via-[#151520] to-[#1A1216]">
-            <div className="space-y-1.5">
-              <h3 className="line-clamp-1 text-base md:text-lg font-semibold text-[#F8FAFC]">
-                {resolved.title || 'Featured Video'}
-              </h3>
-              <p className="line-clamp-2 text-xs md:text-sm text-[#94A3B8]">
-                Watch muted highlights or visit our featured partner.
-              </p>
-            </div>
-
-            {safeClickUrl && (
-              <div>
-                <a
-                  href={safeClickUrl}
-                  target="_blank"
-                  rel="noopener noreferrer nofollow"
-                  className="inline-flex items-center gap-1.5 rounded-lg bg-[#E50914] px-4 py-2 text-xs md:text-sm font-semibold text-white hover:bg-[#F40612] transition-colors"
-                >
-                  <span>Visit</span>
-                  <ExternalLink className="h-3.5 w-3.5" />
-                </a>
-              </div>
-            )}
-          </div>
         </div>
-      ) : resolved.kind === 'html' && sandboxedHtmlDoc ? (
-        <div className="relative h-[160px] sm:h-[200px] w-full bg-[#12121A]">
-          <iframe
+      ) : resolved.kind === 'html' && resolved.html_code ? (
+        <div className="relative h-[250px] sm:h-[280px] w-full bg-[#12121A]">
+          <SandboxedAdFrame
+            code={resolved.html_code}
             title="Featured video banner"
-            srcDoc={sandboxedHtmlDoc}
-            sandbox="allow-scripts allow-popups allow-popups-to-escape-sandbox"
             className="h-full w-full border-0"
           />
         </div>
-      ) : (
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 px-5 py-4 bg-gradient-to-r from-[#12121A] via-[#171722] to-[#1E1117]">
-          <div className="flex items-center gap-3 min-w-0">
-            <span className="inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-none border border-[#E50914]/35 bg-[#E50914]/15 text-[#E50914]">
-              <Sparkles className="h-5 w-5" />
-            </span>
-            <div className="min-w-0">
-              <p className="truncate text-sm font-semibold text-[#F8FAFC]">
-                {resolved.title || 'Featured Partner'}
-              </p>
-            </div>
-          </div>
-          {safeClickUrl && (
-            <a
-              href={safeClickUrl}
-              target="_blank"
-              rel="noopener noreferrer nofollow"
-              className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#E50914] px-4 py-2 text-xs font-semibold text-white hover:bg-[#F40612] transition-colors whitespace-nowrap"
-            >
-              <span>Visit</span>
-              <ExternalLink className="h-3.5 w-3.5" />
-            </a>
-          )}
+      ) : safeClickUrl ? (
+        <div className="relative flex h-[96px] w-full items-center justify-center bg-gradient-to-r from-[#12121A] via-[#171722] to-[#1E1117]">
+          <Sparkles className="mr-3 h-5 w-5 text-[#E50914]" />
+          <a
+            href={safeClickUrl}
+            target="_blank"
+            rel="noopener noreferrer nofollow"
+            className="inline-flex shrink-0 items-center justify-center gap-1.5 rounded-lg bg-[#E50914] px-5 py-2 text-xs font-semibold text-white hover:bg-[#F40612] transition-colors whitespace-nowrap"
+          >
+            <span>Visit</span>
+            <ExternalLink className="h-3.5 w-3.5" />
+          </a>
         </div>
-      )}
+      ) : null}
     </section>
   );
 }

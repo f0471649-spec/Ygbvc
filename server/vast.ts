@@ -117,8 +117,9 @@ function pickBestMediaFile(
     if (!kind) continue;
 
     let score = 0;
-    // Prefer direct MP4/WebM progressive streams for instant playback
+    // Prefer direct MP4 progressive streams (with slight edge over WebM for iOS/Safari support)
     if (kind === 'mp4') score += 500;
+    if (mime.includes('mp4') || /\.mp4(?:$|\?)/i.test(url)) score += 60;
     if (delivery === 'progressive') score += 100;
     // Match preferred creative aspect ratio (vertical for Shorts, landscape for 16:9 Videos)
     if (width > 0 && height > 0) {

@@ -217,13 +217,66 @@ export function SmartPlayer({
     };
   }, [isPlaying, settingsOpen, bumpControls]);
 
+  const getPreferredFullscreenOrientation = useCallback((): 'portrait' | 'landscape' => {
+    const el = videoElRef.current;
+    if (el && el.videoWidth > 0 && el.videoHeight > 0) {
+      return el.videoHeight > el.videoWidth ? 'portrait' : 'landscape';
+    }
+    return video.type === 'short' ? 'portrait' : 'landscape';
+  }, [video.type]);
+
+  const applyFullscreenOrientation = useCallback(() => {
+    try {
+      const orientation = screen?.orientation as
+        | (ScreenOrientation & { lock?: (mode: 'portrait' | 'landscape') => Promise<void> })
+        | undefined;
+      if (orientation && typeof orientation.lock === 'function') {
+        const target = getPreferredFullscreenOrientation();
+        void orientation.lock(target).catch(() => {
+          // Desktop / unsupported browsers silently reject orientation lock
+        });
+      }
+    } catch {
+      // ignore unsupported orientation API
+    }
+  }, [getPreferredFullscreenOrientation]);
+
+  const releaseFullscreenOrientation = useCallback(() => {
+    try {
+      const orientation = screen?.orientation as
+        | (ScreenOrientation & { unlock?: () => void })
+        | undefined;
+      if (orientation && typeof orientation.unlock === 'function') {
+        orientation.unlock();
+      }
+    } catch {
+      // ignore unsupported orientation API
+    }
+  }, []);
+
   useEffect(() => {
     const onFsChange = () => {
-      setIsFullscreen(Boolean(document.fullscreenElement));
+      const fsEl =
+        document.fullscreenElement ||
+        (document as Document & { webkitFullscreenElement?: Element | null })
+          .webkitFullscreenElement ||
+        null;
+      const active = Boolean(fsEl);
+      setIsFullscreen(active);
+      if (active) {
+        applyFullscreenOrientation();
+      } else {
+        releaseFullscreenOrientation();
+      }
     };
     document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
+    document.addEventListener('webkitfullscreenchange', onFsChange);
+    return () => {
+      document.removeEventListener('fullscreenchange', onFsChange);
+      document.removeEventListener('webkitfullscreenchange', onFsChange);
+      releaseFullscreenOrientation();
+    };
+  }, [applyFullscreenOrientation, releaseFullscreenOrientation]);
 
   const attemptAutoPlay = useCallback((el: HTMLVideoElement | null) => {
     if (!el) return;
@@ -301,18 +354,47 @@ export function SmartPlayer({
   }, []);
 
   const toggleFullscreen = useCallback(async () => {
-    const wrap = containerRef.current;
+    const wrap = containerRef.current as
+      | (HTMLDivElement & { webkitRequestFullscreen?: () => Promise<void> | void })
+      | null;
+    const vid = videoElRef.current as
+      | (HTMLVideoElement & { webkitEnterFullscreen?: () => void; webkitExitFullscreen?: () => void })
+      | null;
+    const doc = document as Document & {
+      webkitFullscreenElement?: Element | null;
+      webkitExitFullscreen?: () => Promise<void> | void;
+    };
     if (!wrap) return;
     try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else {
+      const fsEl = document.fullscreenElement || doc.webkitFullscreenElement;
+      if (fsEl) {
+        if (typeof document.exitFullscreen === 'function') {
+          await document.exitFullscreen();
+        } else if (typeof doc.webkitExitFullscreen === 'function') {
+          await doc.webkitExitFullscreen();
+        }
+        releaseFullscreenOrientation();
+      } else if (typeof wrap.requestFullscreen === 'function') {
         await wrap.requestFullscreen();
+        applyFullscreenOrientation();
+      } else if (typeof wrap.webkitRequestFullscreen === 'function') {
+        await wrap.webkitRequestFullscreen();
+        applyFullscreenOrientation();
+      } else if (vid && typeof vid.webkitEnterFullscreen === 'function') {
+        // iOS Safari native fullscreen player automatically matches video aspect ratio
+        vid.webkitEnterFullscreen();
       }
     } catch {
-      // ignore unsupported fullscreen errors
+      // Fallback to native iOS video fullscreen if container requestFullscreen is rejected
+      try {
+        if (vid && typeof vid.webkitEnterFullscreen === 'function') {
+          vid.webkitEnterFullscreen();
+        }
+      } catch {
+        // ignore unsupported fullscreen errors
+      }
     }
-  }, []);
+  }, [applyFullscreenOrientation, releaseFullscreenOrientation]);
 
   const togglePip = useCallback(async () => {
     const el = videoElRef.current;
@@ -740,7 +822,9 @@ export function SmartPlayer({
         onMouseLeave={() => {
           if (isPlaying && !settingsOpen) setControlsVisible(false);
         }}
-        className="group relative aspect-video w-full overflow-hidden rounded-none bg-black select-none"
+        className={`group relative overflow-hidden rounded-none bg-black select-none ${
+          isFullscreen ? 'h-screen w-screen' : 'aspect-video w-full'
+        }`}
       >
         <video
           key={`${mode}-${attemptSeq}`}
@@ -772,6 +856,9 @@ export function SmartPlayer({
             el.volume = volume;
             el.muted = muted;
             el.playbackRate = playbackRate;
+            if (document.fullscreenElement) {
+              applyFullscreenOrientation();
+            }
           }}
           onTimeUpdate={(e) => {
             const el = e.currentTarget;
