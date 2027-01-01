@@ -409,7 +409,7 @@ export function WatchPage({ videoId }: { videoId: string }) {
               <BannerAdSlot
                 label="Featured Banner"
                 code={adConfig.banner_under_player_code}
-                heightClass="h-[92px]"
+                heightClass="h-[250px] sm:h-[260px]"
               />
             </div>
           )}
