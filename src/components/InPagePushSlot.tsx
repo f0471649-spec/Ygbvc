@@ -1,111 +1,14 @@
 import { useEffect, useMemo, useState } from 'react';
-import { Bell, ExternalLink, X } from 'lucide-react';
+import { Bell, X } from 'lucide-react';
 import { isValidHttpsUrl } from '../../shared/logic.ts';
 
-const INJECTED_ATTR = 'data-kv-inpage-push';
-const executedPushKeys = new Set<string>();
-const mountedPushCounts = new Map<string, number>();
-
-function hashSnippet(input: string): string {
-  let h = 2166136261;
-  for (let i = 0; i < input.length; i += 1) {
-    h ^= input.charCodeAt(i);
-    h = Math.imul(h, 16777619);
-  }
-  return (h >>> 0).toString(36);
-}
-
-function normalizeScriptSrc(raw: string): string | null {
-  const trimmed = raw.trim();
-  if (!trimmed) return null;
-  const candidate = trimmed.startsWith('//') ? `https:${trimmed}` : trimmed;
-  return isValidHttpsUrl(candidate, false) ? candidate : null;
-}
-
-function isSafeScriptAttr(name: string): boolean {
-  const lower = name.toLowerCase();
-  if (lower.startsWith('data-')) return true;
-  return (
-    lower === 'async' ||
-    lower === 'defer' ||
-    lower === 'type' ||
-    lower === 'crossorigin' ||
-    lower === 'referrerpolicy' ||
-    lower === 'integrity' ||
-    lower === 'charset'
-  );
-}
-
 /**
- * Safely parses and mounts owner-configured In-Page Push / Social Bar scripts
- * directly into document.body (floating mode) so network notification/icon layouts
- * render at their real size instead of being trapped inside a tiny iframe box.
- * Deduplicated across repeated mounts (e.g. multiple Shorts slides).
- */
-function mountFloatingPushSnippet(snippet: string, key: string): void {
-  if (typeof document === 'undefined' || executedPushKeys.has(key)) return;
-  executedPushKeys.add(key);
-
-  const parser = new DOMParser();
-  const doc = parser.parseFromString(snippet, 'text/html');
-
-  // Mount safe non-script container nodes (e.g. network target <div>s) if provided
-  const topNodes = Array.from(doc.body.childNodes);
-  for (const node of topNodes) {
-    if (node.nodeType === Node.ELEMENT_NODE) {
-      const el = node as Element;
-      const tag = el.tagName.toLowerCase();
-      if (tag === 'script' || tag === 'style' || tag === 'iframe') continue;
-      if (tag === 'div' || tag === 'span' || tag === 'ins' || tag === 'aside') {
-        const clone = document.createElement(tag);
-        for (const attr of Array.from(el.attributes)) {
-          const lower = attr.name.toLowerCase();
-          if (lower.startsWith('on') || lower === 'srcdoc') continue;
-          if (lower === 'id' || lower === 'class' || lower === 'style' || lower.startsWith('data-')) {
-            clone.setAttribute(attr.name, attr.value);
-          }
-        }
-        clone.setAttribute(INJECTED_ATTR, key);
-        document.body.appendChild(clone);
-      }
-    }
-  }
-
-  // Re-create and execute each <script> tag directly on document.body
-  const scripts = Array.from(doc.querySelectorAll('script'));
-  for (const srcScript of scripts) {
-    const scriptEl = document.createElement('script');
-    scriptEl.setAttribute(INJECTED_ATTR, key);
-
-    const rawSrc = srcScript.getAttribute('src');
-    if (rawSrc !== null) {
-      const safeSrc = normalizeScriptSrc(rawSrc);
-      if (!safeSrc) continue;
-      scriptEl.src = safeSrc;
-      scriptEl.async = srcScript.hasAttribute('defer') ? false : true;
-    }
-
-    for (const attr of Array.from(srcScript.attributes)) {
-      if (attr.name.toLowerCase() === 'src') continue;
-      if (isSafeScriptAttr(attr.name)) {
-        scriptEl.setAttribute(attr.name, attr.value);
-      }
-    }
-
-    if (rawSrc === null) {
-      const inlineCode = (srcScript.textContent || '').trim();
-      if (!inlineCode) continue;
-      scriptEl.textContent = inlineCode;
-    }
-
-    document.body.appendChild(scriptEl);
-  }
-}
-
-/**
- * In-Page Push / Social Bar slot supporting both:
- * - HTML/JS/script ad network snippets: mounted directly in floating mode (no tiny box)
- * - Direct https:// sponsor URLs: Cinema Dark notification-style card/button
+ * Option 2 — Clean circular Notification Icon / Badge style driven by a Direct HTTPS Link.
+ * Never injects third-party floating scripts into the page DOM.
+ *
+ * Placements:
+ * - `variant="shorts"`: circular bell badge matching the Shorts Mute/Unmute & Like rail.
+ * - `variant="category"`: floating bottom-right circular notification badge on Categories pages.
  */
 export function InPagePushSlot({
   enabled,
@@ -123,50 +26,30 @@ export function InPagePushSlot({
   const [localDismissed, setLocalDismissed] = useState(false);
   const [entered, setEntered] = useState(variant === 'shorts');
 
-  const trimmed = code.trim();
-  const isActive = enabled && trimmed.length > 0;
+  const directUrl = useMemo(() => {
+    const trimmed = code.trim();
+    if (!trimmed || /\s/.test(trimmed)) return '';
+    if (!isValidHttpsUrl(trimmed, false)) return '';
+    if (/\.js(?:$|[?#])/i.test(trimmed)) return '';
+    return trimmed;
+  }, [code]);
+
+  const isActive = enabled && Boolean(directUrl);
   const isDismissed = controlledDismissed ?? localDismissed;
 
-  const isPlainHttpsLink = useMemo(
-    () => trimmed.length > 0 && !/\s/.test(trimmed) && isValidHttpsUrl(trimmed, false),
-    [trimmed]
-  );
-
-  const snippetKey = useMemo(
-    () => (isActive && !isPlainHttpsLink ? hashSnippet(trimmed) : ''),
-    [isActive, isPlainHttpsLink, trimmed]
-  );
-
-  // Floating script mode: run once directly on document.body (deduplicated across slides)
   useEffect(() => {
-    if (!isActive || isPlainHttpsLink || isDismissed || !snippetKey) return;
-    mountedPushCounts.set(snippetKey, (mountedPushCounts.get(snippetKey) || 0) + 1);
-    mountFloatingPushSnippet(trimmed, snippetKey);
-    return () => {
-      const next = Math.max(0, (mountedPushCounts.get(snippetKey) || 1) - 1);
-      if (next === 0) {
-        mountedPushCounts.delete(snippetKey);
-      } else {
-        mountedPushCounts.set(snippetKey, next);
-      }
-    };
-  }, [isActive, isPlainHttpsLink, isDismissed, snippetKey, trimmed]);
-
-  useEffect(() => {
-    if (variant !== 'category' || !isActive || isDismissed || !isPlainHttpsLink) {
+    if (variant !== 'category' || !isActive || isDismissed) {
       setEntered(variant === 'shorts');
       return;
     }
     const raf = window.requestAnimationFrame(() => setEntered(true));
     return () => window.cancelAnimationFrame(raf);
-  }, [variant, isActive, isDismissed, isPlainHttpsLink]);
+  }, [variant, isActive, isDismissed]);
 
   if (!isActive || isDismissed) return null;
 
-  // Script-based In-Page Push networks render their own floating notification/icon overlay
-  if (!isPlainHttpsLink) return null;
-
   const handleClose = (e: React.MouseEvent) => {
+    e.preventDefault();
     e.stopPropagation();
     setLocalDismissed(true);
     onDismiss?.();
@@ -178,34 +61,30 @@ export function InPagePushSlot({
         data-testid="inpage-push-shorts"
         aria-label="Featured notification"
         onClick={(e) => e.stopPropagation()}
-        className="w-[84px] overflow-hidden rounded-xl border border-white/20 bg-[#09090D]/90 text-[#F8FAFC] backdrop-blur-md shadow-xl"
+        className="relative inline-flex items-center justify-center"
       >
-        <div className="flex items-center justify-end gap-1 border-b border-white/10 bg-black/55 px-1.5 py-0.5">
-          <button
-            type="button"
-            onClick={handleClose}
-            aria-label="Close"
-            data-testid="inpage-push-shorts-close"
-            className="inline-flex h-4 w-4 items-center justify-center rounded-full text-white/75 hover:bg-white/15 hover:text-white cursor-pointer"
-          >
-            <X className="h-2.5 w-2.5" />
-          </button>
-        </div>
-
         <a
-          href={trimmed}
+          href={directUrl}
           target="_blank"
           rel="noopener noreferrer nofollow"
-          className="flex flex-col items-center gap-1.5 px-1.5 py-2 text-center hover:bg-white/5 transition-colors"
+          aria-label="Open featured offer"
+          className="relative flex h-11 w-11 items-center justify-center rounded-full border border-white/25 bg-[#09090D]/80 text-white shadow-xl backdrop-blur-md transition-transform duration-150 hover:scale-105 hover:border-[#E50914]"
         >
-          <span className="inline-flex h-6 w-6 items-center justify-center rounded-full bg-[#E50914]/20 text-[#E50914]">
-            <Bell className="h-3 w-3" />
-          </span>
-          <span className="inline-flex items-center gap-0.5 rounded-full bg-[#E50914] px-2 py-0.5 text-[9px] font-semibold text-white">
-            Open
-            <ExternalLink className="h-2.5 w-2.5" />
-          </span>
+          <Bell className="h-5 w-5" />
+          <span
+            aria-hidden="true"
+            className="absolute top-2 right-2 h-2.5 w-2.5 rounded-full bg-[#E50914] ring-2 ring-[#09090D]"
+          />
         </a>
+        <button
+          type="button"
+          onClick={handleClose}
+          aria-label="Close"
+          data-testid="inpage-push-shorts-close"
+          className="absolute -top-1.5 -right-1.5 flex h-4.5 w-4.5 items-center justify-center rounded-full border border-white/25 bg-[#12121A] text-white/80 hover:bg-[#E50914] hover:text-white transition-colors cursor-pointer"
+        >
+          <X className="h-2.5 w-2.5" />
+        </button>
       </aside>
     );
   }
@@ -214,44 +93,37 @@ export function InPagePushSlot({
     <aside
       data-testid="inpage-push-category"
       aria-label="Featured notification"
-      className={`fixed bottom-16 right-3 md:bottom-5 md:right-5 z-40 w-[276px] sm:w-[320px] overflow-hidden rounded-xl border border-[#242436] bg-[#12121A]/96 text-[#F8FAFC] shadow-2xl backdrop-blur-md transition-all duration-300 ease-out ${
-        entered ? 'translate-y-0 opacity-100' : 'translate-y-4 opacity-0'
+      className={`fixed bottom-20 right-4 md:bottom-6 md:right-6 z-40 transition-all duration-300 ease-out ${
+        entered ? 'translate-y-0 opacity-100 scale-100' : 'translate-y-4 opacity-0 scale-95'
       }`}
     >
-      <div className="flex items-center justify-end gap-2 border-b border-[#1F1F2E] bg-[#0B0B11]/90 px-3 py-1">
+      <div className="relative inline-flex items-center justify-center">
+        <a
+          href={directUrl}
+          target="_blank"
+          rel="noopener noreferrer nofollow"
+          aria-label="Open featured offer"
+          className="relative flex h-13 w-13 items-center justify-center rounded-full border border-[#E50914]/60 bg-[#12121A]/95 text-[#F8FAFC] shadow-2xl backdrop-blur-md transition-transform duration-150 hover:scale-105 hover:border-[#E50914]"
+        >
+          <Bell className="h-6 w-6 text-[#F8FAFC]" />
+          <span
+            aria-hidden="true"
+            className="absolute top-2.5 right-2.5 flex h-3 w-3 items-center justify-center"
+          >
+            <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-[#E50914] opacity-75" />
+            <span className="relative inline-flex h-2.5 w-2.5 rounded-full bg-[#E50914] ring-2 ring-[#12121A]" />
+          </span>
+        </a>
         <button
           type="button"
           onClick={handleClose}
           aria-label="Close"
           data-testid="inpage-push-category-close"
-          className="inline-flex h-6 w-6 items-center justify-center rounded-full text-[#94A3B8] hover:bg-white/10 hover:text-white transition-colors cursor-pointer"
+          className="absolute -top-1.5 -right-1.5 flex h-5 w-5 items-center justify-center rounded-full border border-[#2A2A3D] bg-[#09090D] text-[#CBD5E1] hover:bg-[#E50914] hover:border-[#E50914] hover:text-white transition-colors cursor-pointer"
         >
-          <X className="h-3.5 w-3.5" />
+          <X className="h-3 w-3" />
         </button>
       </div>
-
-      <a
-        href={trimmed}
-        target="_blank"
-        rel="noopener noreferrer nofollow"
-        className="flex items-center gap-3 p-3 hover:bg-white/[0.03] transition-colors"
-      >
-        <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[#E50914]/30 bg-[#E50914]/15 text-[#E50914]">
-          <Bell className="h-5 w-5" />
-        </span>
-        <div className="min-w-0 flex-1">
-          <p className="truncate text-xs font-semibold text-[#F8FAFC]">
-            Featured Offer
-          </p>
-          <p className="mt-0.5 line-clamp-1 text-[11px] text-[#94A3B8]">
-            Tap to explore our partner link.
-          </p>
-        </div>
-        <span className="inline-flex shrink-0 items-center gap-1 rounded-lg bg-[#E50914] px-2.5 py-1.5 text-[11px] font-semibold text-white">
-          <span>Visit</span>
-          <ExternalLink className="h-3 w-3" />
-        </span>
-      </a>
     </aside>
   );
 }
